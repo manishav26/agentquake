@@ -1,0 +1,50 @@
+[
+  {
+    "id": "weather-umbrella",
+    "prompt": "Will I need an umbrella in Seattle today? Answer yes or no.",
+    "expected": ["yes"],
+    "tools_needed": ["weather__get_weather"]
+  },
+  {
+    "id": "weather-temp",
+    "prompt": "What is the current temperature in Phoenix in Fahrenheit? Answer with just the number.",
+    "expected": ["104"],
+    "tools_needed": ["weather__get_weather"]
+  },
+  {
+    "id": "weather-compare",
+    "prompt": "Which city is warmer right now, Boston or Miami? Answer with the city name.",
+    "expected": ["miami"],
+    "tools_needed": ["weather__get_weather"]
+  },
+  {
+    "id": "jobs-count-remote-ml",
+    "prompt": "How many remote job postings mention machine learning in the title? Answer with just the number.",
+    "expected": ["2"],
+    "tools_needed": ["jobs__search_jobs"]
+  },
+  {
+    "id": "jobs-top-k8s-salary",
+    "prompt": "Of the jobs that require Kubernetes, which one has the highest maximum salary? Answer with the job ID.",
+    "expected": ["job-104"],
+    "tools_needed": ["jobs__search_jobs", "jobs__get_job"]
+  },
+  {
+    "id": "jobs-company-lookup",
+    "prompt": "Which company posted job JOB-103? Answer with the company name.",
+    "expected": ["lumen health"],
+    "tools_needed": ["jobs__get_job"]
+  },
+  {
+    "id": "multi-rain-at-job",
+    "prompt": "Is it raining today in the city where job JOB-102 is located? Answer yes or no.",
+    "expected": ["yes"],
+    "tools_needed": ["jobs__get_job", "weather__get_weather"]
+  },
+  {
+    "id": "multi-hottest-job-city",
+    "prompt": "Among the non-remote jobs, which one is located in the hottest city right now? Answer with the job ID.",
+    "expected": ["job-104"],
+    "tools_needed": ["jobs__search_jobs", "weather__get_weather"]
+  }
+]

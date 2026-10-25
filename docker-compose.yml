@@ -1,0 +1,46 @@
+name: agentquake
+
+x-tool-server: &tool-server
+  build: ./tools
+  restart: unless-stopped
+  healthcheck:
+    # The MCP endpoint answers a plain GET with an HTTP error code, which is
+    # enough to prove the server is up and listening.
+    test: ["CMD", "python", "-c", "import urllib.request,sys\ntry: urllib.request.urlopen('http://localhost:'+__import__('os').environ['PORT']+'/mcp', timeout=2)\nexcept urllib.error.HTTPError: sys.exit(0)\nexcept Exception: sys.exit(1)"]
+    interval: 3s
+    timeout: 3s
+    retries: 10
+
+services:
+  weather:
+    <<: *tool-server
+    command: ["python", "weather_server.py"]
+    environment:
+      PORT: "8000"
+
+  jobs:
+    <<: *tool-server
+    command: ["python", "jobs_server.py"]
+    environment:
+      PORT: "8001"
+
+  agent:
+    build: ./agent
+    depends_on:
+      weather:
+        condition: service_healthy
+      jobs:
+        condition: service_healthy
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      # Service names resolve inside the compose network.
+      # Phase 2 will point these at the chaos proxy instead.
+      MCP_SERVERS: "weather=http://weather:8000/mcp,jobs=http://jobs:8001/mcp"
+      RESULTS_DIR: /app/results
+    volumes:
+      - ./results:/app/results
+    extra_hosts:
+      # Lets the agent reach Docker Model Runner on Linux Docker Engine too.
+      - "model-runner.docker.internal:host-gateway"

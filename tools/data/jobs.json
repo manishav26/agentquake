@@ -1,0 +1,68 @@
+[
+  {
+    "id": "JOB-101",
+    "title": "Machine Learning Engineer",
+    "company": "Northwind Analytics",
+    "location": "Remote",
+    "remote": true,
+    "salary_min": 140000,
+    "salary_max": 175000,
+    "skills": ["python", "pytorch", "docker", "sql"],
+    "description": "Build and deploy recommendation models."
+  },
+  {
+    "id": "JOB-102",
+    "title": "MLOps Engineer",
+    "company": "Cascade Robotics",
+    "location": "Seattle",
+    "remote": false,
+    "salary_min": 150000,
+    "salary_max": 190000,
+    "skills": ["kubernetes", "docker", "python", "terraform"],
+    "description": "Own the model serving platform on Kubernetes."
+  },
+  {
+    "id": "JOB-103",
+    "title": "Machine Learning Engineer, NLP",
+    "company": "Lumen Health",
+    "location": "Remote",
+    "remote": true,
+    "salary_min": 135000,
+    "salary_max": 165000,
+    "skills": ["python", "transformers", "nlp", "aws"],
+    "description": "Fine-tune language models for clinical text."
+  },
+  {
+    "id": "JOB-104",
+    "title": "Platform Engineer",
+    "company": "Desert Cloud",
+    "location": "Phoenix",
+    "remote": false,
+    "salary_min": 160000,
+    "salary_max": 210000,
+    "skills": ["kubernetes", "go", "helm", "prometheus"],
+    "description": "Run multi-tenant Kubernetes clusters."
+  },
+  {
+    "id": "JOB-105",
+    "title": "Data Analyst",
+    "company": "Harbor Retail",
+    "location": "Boston",
+    "remote": false,
+    "salary_min": 85000,
+    "salary_max": 105000,
+    "skills": ["sql", "tableau", "excel"],
+    "description": "Report on store performance."
+  },
+  {
+    "id": "JOB-106",
+    "title": "AI Agent Engineer",
+    "company": "Bayside Labs",
+    "location": "Remote",
+    "remote": true,
+    "salary_min": 155000,
+    "salary_max": 200000,
+    "skills": ["python", "llm", "mcp", "kubernetes"],
+    "description": "Build tool-using AI agents and their evaluation suites."
+  }
+]

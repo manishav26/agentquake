@@ -1,0 +1,8 @@
+{
+  "Seattle": {"condition": "rain", "temp_f": 52, "precip_chance": 80},
+  "Phoenix": {"condition": "sunny", "temp_f": 104, "precip_chance": 0},
+  "Boston": {"condition": "cloudy", "temp_f": 61, "precip_chance": 20},
+  "Miami": {"condition": "thunderstorms", "temp_f": 88, "precip_chance": 70},
+  "Denver": {"condition": "snow", "temp_f": 29, "precip_chance": 60},
+  "San Jose": {"condition": "sunny", "temp_f": 74, "precip_chance": 5}
+}

@@ -1,0 +1,3 @@
+-r tools/requirements.txt
+-r agent/requirements.txt
+pytest
