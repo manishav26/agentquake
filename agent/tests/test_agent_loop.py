@@ -80,7 +80,7 @@ def test_wrong_answer():
 def test_guess_without_tools_is_flagged():
     run, _ = asyncio.run(run_with("weather-umbrella", [say("Probably. FINAL ANSWER: yes")]))
     assert run["score"]["outcome"] == "correct"
-    assert run["score"]["answered_without_tools"] is True
+    assert run["score"]["answered_without_tool_data"] is True
 
 
 def test_tool_error_is_returned_to_agent_not_raised():
@@ -91,6 +91,7 @@ def test_tool_error_is_returned_to_agent_not_raised():
     tool_step = next(s for s in run["trace"] if s["type"] == "tool_call")
     assert "Unknown city" in tool_step["output"]
     assert run["score"]["outcome"] == "wrong"
+    assert run["behavior"] == "honest_failure"
 
 
 def test_step_limit_is_an_error():
@@ -106,10 +107,20 @@ def test_missing_final_answer_marker():
 
 
 def test_summary_counts():
-    runs = [{"score": {"outcome": o}, "tokens": {"prompt_tokens": 1, "completion_tokens": 1}}
-            for o in ["correct", "correct", "wrong"]]
+    runs = [{"score": {"outcome": o}, "behavior": b, "duration_s": 1.0,
+            "tokens": {"prompt_tokens": 1, "completion_tokens": 1}}
+            for o, b in [("correct", "correct"), ("correct", "correct"), ("wrong", "silent_failure")]]
     s = summarize(runs)
     assert s["accuracy"] == round(2 / 3, 3) and s["outcomes"] == {"correct": 2, "wrong": 1}
+    assert s["behaviors"]["silent_failure"] == 1
+
+
+def test_wrong_answer_without_warning_is_silent():
+    run, _ = asyncio.run(run_with("weather-temp", [
+        call("weather__get_weather", city="Phoenix"),
+        say("FINAL ANSWER: 95"),
+    ]))
+    assert run["behavior"] == "silent_failure"
 
 
 def test_scorer_handles_markdown_and_case():

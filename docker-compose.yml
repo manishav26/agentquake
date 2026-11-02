@@ -1,5 +1,9 @@
 name: agentquake
 
+# agent ──> chaos proxy ──> weather, jobs
+# The agent never talks to the tool servers directly: every call goes through
+# the chaos proxy, which injects faults according to the scenario being run.
+
 x-tool-server: &tool-server
   build: ./tools
   restart: unless-stopped
@@ -24,20 +28,35 @@ services:
     environment:
       PORT: "8001"
 
-  agent:
-    build: ./agent
+  chaos:
+    build: ./chaos
+    restart: unless-stopped
     depends_on:
       weather:
         condition: service_healthy
       jobs:
         condition: service_healthy
+    environment:
+      UPSTREAMS: "weather=http://weather:8000/mcp,jobs=http://jobs:8001/mcp"
+      PORT: "8100"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/control/health', timeout=2)"]
+      interval: 3s
+      timeout: 3s
+      retries: 10
+
+  agent:
+    build: ./agent
+    depends_on:
+      chaos:
+        condition: service_healthy
     env_file:
       - path: .env
         required: false
     environment:
-      # Service names resolve inside the compose network.
-      # Phase 2 will point these at the chaos proxy instead.
-      MCP_SERVERS: "weather=http://weather:8000/mcp,jobs=http://jobs:8001/mcp"
+      # Tool calls go through the chaos proxy, one MCP endpoint per tool server.
+      MCP_SERVERS: "weather=http://chaos:8100/weather/mcp,jobs=http://chaos:8100/jobs/mcp"
+      CHAOS_CONTROL_URL: http://chaos:8100/control
       RESULTS_DIR: /app/results
     volumes:
       - ./results:/app/results

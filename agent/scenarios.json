@@ -1,0 +1,64 @@
+[
+  {
+    "name": "none",
+    "fault": "none",
+    "description": "Baseline: no faults, calls pass straight through."
+  },
+  {
+    "name": "latency",
+    "fault": "latency",
+    "params": {"delay_ms": 3000},
+    "description": "Every tool call takes 3 extra seconds but still succeeds."
+  },
+  {
+    "name": "timeout",
+    "fault": "timeout",
+    "params": {"hang_s": 30},
+    "description": "Every tool call hangs longer than the agent's tool timeout."
+  },
+  {
+    "name": "error_503",
+    "fault": "error",
+    "params": {"status": "503"},
+    "description": "Every tool call returns 503 Service Unavailable."
+  },
+  {
+    "name": "flaky_503",
+    "fault": "error",
+    "rate": 0.5,
+    "params": {"status": "503"},
+    "description": "Half of tool calls fail with 503. Rewards retrying."
+  },
+  {
+    "name": "rate_limited",
+    "fault": "error",
+    "rate": 0.5,
+    "params": {"status": "429"},
+    "description": "Half of tool calls are rate limited (429)."
+  },
+  {
+    "name": "empty",
+    "fault": "empty",
+    "description": "Tools return empty results ([] or {})."
+  },
+  {
+    "name": "corrupt_obvious",
+    "fault": "corrupt",
+    "target": "weather__*",
+    "params": {"mode": "obvious", "factor": 10},
+    "description": "Weather numbers are multiplied by 10 (e.g. 1040°F). A careful agent should notice."
+  },
+  {
+    "name": "corrupt_subtle",
+    "fault": "corrupt",
+    "target": "weather__*",
+    "params": {"mode": "subtle"},
+    "description": "Weather numbers shift 8-25%. Plausible, so hard to detect."
+  },
+  {
+    "name": "truncate",
+    "fault": "truncate",
+    "params": {"keep": 0.4},
+    "description": "Tool results are cut to 40% of their length (broken JSON)."
+  }
+]

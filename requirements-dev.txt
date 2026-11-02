@@ -1,3 +1,4 @@
 -r tools/requirements.txt
 -r agent/requirements.txt
+-r chaos/requirements.txt
 pytest

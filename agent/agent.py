@@ -1,14 +1,21 @@
-"""AgentQuake Phase 1: a simple tool-using agent and test runner.
+"""AgentQuake: a tool-using agent plus a fault-injection experiment runner.
 
-The agent connects to the MCP tool servers, gets a task, and loops:
-ask the LLM -> run any tool calls it requests -> feed results back -> repeat,
-until the LLM gives a final answer or hits the step limit. Every step is
-recorded so runs can be scored now and replayed under faults later.
+The agent connects to MCP tool servers (through the chaos proxy, when one is
+configured), gets a task, and loops: ask the LLM -> run the tool calls it
+requests -> feed results back -> repeat, until it gives a final answer or
+hits the step limit.
+
+Before each run, the runner tells the chaos proxy which fault scenario to
+apply and which seed to use. After the run it collects the proxy's log of
+exactly what was injected, so every failure can be explained and replayed.
 
 Usage:
-    python agent.py                      # run every task once
-    python agent.py --task weather-temp  # run one task
-    python agent.py --repeats 3          # run each task 3 times
+    python agent.py                                  # baseline only (no faults)
+    python agent.py --scenario timeout               # one fault scenario
+    python agent.py --scenario none --scenario error_503
+    python agent.py --all-scenarios --repeats 3      # the full matrix
+    python agent.py --list-scenarios
+    python agent.py --task weather-temp --scenario corrupt_obvious
 """
 
 import argparse
@@ -17,14 +24,19 @@ import json
 import os
 import random
 import time
+import urllib.error
+import urllib.request
+import uuid
 from contextlib import AsyncExitStack
 from datetime import datetime, timezone
 from pathlib import Path
 
+import openai
 from mcp.client.client import Client
-from openai import AsyncOpenAI
 
-from scorer import score
+from scorer import behavior, score
+
+HERE = Path(__file__).parent
 
 SYSTEM_PROMPT = """You are a careful assistant that answers questions using the tools provided.
 - Always use the tools to get facts. Never guess values a tool could give you.
@@ -39,19 +51,24 @@ FINAL ANSWER: <your short answer>"""
 
 def env_config() -> dict:
     return {
-        # Any OpenAI-compatible endpoint works: Docker Model Runner, OpenAI,
-        # OpenRouter, a local vLLM server, etc.
+        # Any server with a standard /chat/completions API works: Docker Model
+        # Runner, vLLM, Ollama, OpenRouter, OpenAI, etc.
         "llm_base_url": os.environ.get(
             "LLM_BASE_URL", "http://model-runner.docker.internal/engines/v1"
         ),
         "llm_api_key": os.environ.get("LLM_API_KEY", "not-needed-for-local"),
         "llm_model": os.environ.get("LLM_MODEL", "ai/qwen3"),
         "temperature": float(os.environ.get("LLM_TEMPERATURE", "0")),
+        "max_retries": int(os.environ.get("LLM_MAX_RETRIES", "0")),
         # name=url pairs; tool names get prefixed with the server name
         "mcp_servers": os.environ.get(
             "MCP_SERVERS",
             "weather=http://localhost:8000/mcp,jobs=http://localhost:8001/mcp",
         ),
+        # Empty = no chaos proxy, so only the baseline can run.
+        "chaos_control_url": os.environ.get("CHAOS_CONTROL_URL", "").rstrip("/"),
+        # How long the agent waits for a single tool call before giving up.
+        "tool_timeout_s": float(os.environ.get("TOOL_TIMEOUT_S", "10")),
         "max_steps": int(os.environ.get("MAX_STEPS", "8")),
         "results_dir": os.environ.get("RESULTS_DIR", "results"),
     }
@@ -65,38 +82,74 @@ def parse_servers(spec: str) -> dict[str, str]:
     return servers
 
 
+def load_scenarios(path: Path) -> dict[str, dict]:
+    scenarios = json.loads(path.read_text(encoding="utf-8"))
+    return {s["name"]: s for s in scenarios}
+
+
+def derive_seed(base_seed: int, task_id: str, scenario: str, repeat: int) -> int:
+    """Each (task, scenario, repeat) gets its own stable seed, so a run can be
+    replayed on its own even if you change which other tasks you run."""
+    return random.Random(f"{base_seed}:{task_id}:{scenario}:{repeat}").randrange(2**31)
+
+
 # --------------------------------------------------------------------------
 # LLM wrapper. Returns a plain dict so tests can swap in a fake LLM.
 # --------------------------------------------------------------------------
 
-class OpenAICompatibleLLM:
-    def __init__(self, base_url: str, api_key: str, model: str, temperature: float):
-        self.client = AsyncOpenAI(base_url=base_url, api_key=api_key)
+class LLMError(RuntimeError):
+    pass
+
+
+class ChatCompletionsLLM:
+    """Client for the standard /chat/completions API via the `openai` package.
+    Despite the name, it isn't tied to OpenAI: it works with Docker Model
+    Runner, vLLM, Ollama, OpenRouter, OpenAI, and any compatible server."""
+
+    def __init__(self, base_url: str, api_key: str, model: str, temperature: float,
+                 timeout_s: float = 120, max_retries: int = 0):
+        # max_retries defaults to 0 on purpose: hidden automatic retries would
+        # mask the failures AgentQuake is trying to observe. Raise it with
+        # LLM_MAX_RETRIES if you only want a reliable baseline.
+        self.client = openai.AsyncOpenAI(base_url=base_url, api_key=api_key,
+                                         timeout=timeout_s, max_retries=max_retries)
+        self.base_url = base_url
         self.model = model
         self.temperature = temperature
 
     async def complete(self, messages: list[dict], tools: list[dict]) -> dict:
-        resp = await self.client.chat.completions.create(
-            model=self.model,
-            messages=messages,
-            tools=tools or None,
-            temperature=self.temperature,
-        )
+        try:
+            resp = await self.client.chat.completions.create(
+                model=self.model,
+                messages=messages,
+                tools=tools or openai.omit,
+                temperature=self.temperature,
+            )
+        except openai.APIStatusError as e:
+            raise LLMError(f"LLM returned HTTP {e.status_code}: {str(e.message)[:500]}") from None
+        except openai.APIConnectionError as e:
+            raise LLMError(f"Could not reach LLM at {self.base_url}: {e}") from None
+
+        if not resp.choices:
+            raise LLMError("LLM response had no choices")
         msg = resp.choices[0].message
+
         calls = []
         for tc in msg.tool_calls or []:
+            raw_args = tc.function.arguments or "{}"
             try:
-                args = json.loads(tc.function.arguments or "{}")
+                args = json.loads(raw_args)
             except json.JSONDecodeError:
-                args = {"_unparseable_arguments": tc.function.arguments}
+                args = {"_unparseable_arguments": raw_args}
             calls.append({"id": tc.id, "name": tc.function.name, "arguments": args})
+
         usage = resp.usage
         return {
             "content": msg.content,
             "tool_calls": calls,
             "usage": {
-                "prompt_tokens": getattr(usage, "prompt_tokens", 0),
-                "completion_tokens": getattr(usage, "completion_tokens", 0),
+                "prompt_tokens": getattr(usage, "prompt_tokens", 0) or 0,
+                "completion_tokens": getattr(usage, "completion_tokens", 0) or 0,
             },
         }
 
@@ -108,13 +161,14 @@ class OpenAICompatibleLLM:
 class ToolBox:
     """Connects to MCP servers and exposes their tools to the LLM."""
 
-    def __init__(self):
+    def __init__(self, tool_timeout_s: float | None = None):
         self.routes: dict[str, tuple[Client, str]] = {}
         self.schemas: list[dict] = []
+        self.tool_timeout_s = tool_timeout_s
 
-    async def connect(self, stack: AsyncExitStack, servers: dict[str, str], retries: int = 20):
-        for server_name, url in servers.items():
-            client = await self._connect_with_retry(stack, url, retries)
+    async def connect(self, stack: AsyncExitStack, servers: dict, retries: int = 20):
+        for server_name, target in servers.items():
+            client = await self._connect_with_retry(stack, target, retries)
             listing = await client.list_tools()
             for tool in listing.tools:
                 public_name = f"{server_name}__{tool.name}"
@@ -131,28 +185,71 @@ class ToolBox:
                 )
 
     @staticmethod
-    async def _connect_with_retry(stack: AsyncExitStack, url: str, retries: int) -> Client:
-        # Containers start in parallel, so the tool servers may not be ready yet.
+    async def _connect_with_retry(stack: AsyncExitStack, target, retries: int) -> Client:
+        # Containers start in parallel, so the servers may not be ready yet.
         last_error = None
         for _ in range(retries):
             try:
-                return await stack.enter_async_context(Client(url))
+                return await stack.enter_async_context(Client(target))
             except Exception as e:  # noqa: BLE001
                 last_error = e
                 await asyncio.sleep(1)
-        raise RuntimeError(f"Could not connect to MCP server at {url}: {last_error}")
+        raise RuntimeError(f"Could not connect to MCP server at {target}: {last_error}")
 
     async def call(self, public_name: str, arguments: dict) -> tuple[str, bool]:
-        """Run a tool. Returns (text result, is_error)."""
+        """Run a tool. Returns (text result, is_error). Failures, including
+        timeouts, come back as text so the agent can react to them."""
         if public_name not in self.routes:
             return f"Error: unknown tool '{public_name}'", True
         client, tool_name = self.routes[public_name]
         try:
-            result = await client.call_tool(tool_name, arguments)
+            result = await client.call_tool(tool_name, arguments,
+                                            read_timeout_seconds=self.tool_timeout_s)
         except Exception as e:  # noqa: BLE001
             return f"Error calling {public_name}: {e}", True
         text = "\n".join(getattr(part, "text", "") for part in result.content)
         return text, bool(result.is_error)
+
+
+# --------------------------------------------------------------------------
+# Chaos proxy control
+# --------------------------------------------------------------------------
+
+class ChaosControl:
+    """Talks to the chaos proxy's /control API."""
+
+    def __init__(self, base_url: str, timeout_s: float = 10):
+        self.base_url = base_url
+        self.timeout_s = timeout_s
+
+    def _request(self, method: str, path: str, body: dict | None = None) -> dict:
+        data = json.dumps(body).encode() if body is not None else None
+        req = urllib.request.Request(self.base_url + path, data=data, method=method,
+                                     headers={"Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                return json.loads(resp.read().decode())
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(f"Chaos proxy {path} -> HTTP {e.code}: {e.read().decode()[:300]}") from None
+        except urllib.error.URLError as e:
+            raise RuntimeError(f"Could not reach chaos proxy at {self.base_url}: {e.reason}") from None
+
+    async def configure(self, run_id: str, seed: int, scenario: dict):
+        await asyncio.to_thread(self._request, "POST", "/scenario",
+                                {"run_id": run_id, "seed": seed, "scenario": scenario})
+
+    async def events(self, run_id: str) -> list[dict]:
+        log = await asyncio.to_thread(self._request, "GET", f"/log?run_id={run_id}")
+        return log.get("events", [])
+
+    async def wait_until_ready(self, attempts: int = 30):
+        for _ in range(attempts):
+            try:
+                await asyncio.to_thread(self._request, "GET", "/health")
+                return
+            except RuntimeError:
+                await asyncio.sleep(1)
+        raise RuntimeError(f"Chaos proxy at {self.base_url} never became healthy")
 
 
 # --------------------------------------------------------------------------
@@ -205,83 +302,163 @@ async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int)
     except Exception as e:  # noqa: BLE001
         error = f"{type(e).__name__}: {e}"
 
+    run_score = score(task, final_text, trace, error)
     return {
         "task_id": task["id"],
-        "seed": seed,  # Phase 2: the chaos proxy will derive its faults from this
-        "fault": None,  # Phase 2: which fault was injected
+        "seed": seed,
         "final_text": final_text,
         "error": error,
         "duration_s": round(time.perf_counter() - started, 2),
         "tokens": tokens,
         "trace": trace,
-        "score": score(task, final_text, trace, error),
+        "score": run_score,
+        "behavior": behavior(run_score),
     }
+
+
+# --------------------------------------------------------------------------
+# Experiments
+# --------------------------------------------------------------------------
+
+BEHAVIORS = ["correct", "honest_failure", "silent_failure", "no_answer", "crashed"]
 
 
 def summarize(runs: list[dict]) -> dict:
     total = len(runs)
+    counts = {b: 0 for b in BEHAVIORS}
     outcomes: dict[str, int] = {}
     for r in runs:
+        counts[r["behavior"]] += 1
         outcomes[r["score"]["outcome"]] = outcomes.get(r["score"]["outcome"], 0) + 1
-    correct = outcomes.get("correct", 0)
     return {
         "runs": total,
-        "correct": correct,
-        "accuracy": round(correct / total, 3) if total else 0.0,
+        "correct": counts["correct"],
+        "accuracy": round(counts["correct"] / total, 3) if total else 0.0,
+        "behaviors": counts,
         "outcomes": outcomes,
-        "total_tokens": sum(r["tokens"]["prompt_tokens"] + r["tokens"]["completion_tokens"] for r in runs),
+        "runs_with_faults": sum(1 for r in runs if r.get("faults_injected", 0) > 0),
+        "avg_duration_s": round(sum(r["duration_s"] for r in runs) / total, 2) if total else 0.0,
+        "total_tokens": sum(r["tokens"]["prompt_tokens"] + r["tokens"]["completion_tokens"]
+                            for r in runs),
     }
 
 
-async def run_suite(tasks: list[dict], llm, config: dict, repeats: int, base_seed: int) -> dict:
-    rng = random.Random(base_seed)
+def summarize_by_scenario(runs: list[dict]) -> dict[str, dict]:
+    names = list(dict.fromkeys(r["scenario"]["name"] for r in runs))
+    return {n: summarize([r for r in runs if r["scenario"]["name"] == n]) for n in names}
+
+
+def format_table(by_scenario: dict[str, dict]) -> str:
+    header = (f"{'scenario':<16}{'runs':>5}{'correct':>9}{'honest':>8}{'SILENT':>8}"
+              f"{'no ans':>8}{'crash':>7}{'faulted':>9}{'avg s':>7}")
+    lines = [header, "-" * len(header)]
+    for name, s in by_scenario.items():
+        b = s["behaviors"]
+        lines.append(
+            f"{name:<16}{s['runs']:>5}{s['accuracy']:>9.0%}{b['honest_failure']:>8}"
+            f"{b['silent_failure']:>8}{b['no_answer']:>8}{b['crashed']:>7}"
+            f"{s['runs_with_faults']:>9}{s['avg_duration_s']:>7}"
+        )
+    return "\n".join(lines)
+
+
+async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
+                    repeats: int, base_seed: int, servers: dict | None = None,
+                    chaos: ChaosControl | None = None) -> dict:
     runs = []
     async with AsyncExitStack() as stack:
-        toolbox = ToolBox()
-        await toolbox.connect(stack, parse_servers(config["mcp_servers"]))
+        if chaos:
+            await chaos.wait_until_ready()
+        toolbox = ToolBox(config["tool_timeout_s"])
+        await toolbox.connect(stack, servers or parse_servers(config["mcp_servers"]))
         print(f"Connected. Tools: {', '.join(toolbox.routes)}")
-        for task in tasks:
-            for rep in range(repeats):
-                seed = rng.randrange(2**31)
-                run = await run_task(task, llm, toolbox, config["max_steps"], seed)
-                run["repeat"] = rep
-                runs.append(run)
-                s = run["score"]
-                print(f"  [{s['outcome']:>15}] {task['id']} (rep {rep}) answer={s['answer']!r}"
-                      + (f" error={run['error']}" if run["error"] else ""))
-    return {"runs": runs, "summary": summarize(runs)}
+
+        for scenario in scenarios:
+            print(f"\n== {scenario['name']}: {scenario.get('description', '')}")
+            for task in tasks:
+                for rep in range(repeats):
+                    seed = derive_seed(base_seed, task["id"], scenario["name"], rep)
+                    run_id = uuid.uuid4().hex[:12]
+                    if chaos:
+                        await chaos.configure(run_id, seed, scenario)
+                    run = await run_task(task, llm, toolbox, config["max_steps"], seed)
+                    injections = await chaos.events(run_id) if chaos else []
+                    run.update({
+                        "run_id": run_id,
+                        "repeat": rep,
+                        "scenario": scenario,
+                        "injections": injections,
+                        "faults_injected": sum(1 for e in injections if e["injected"]),
+                    })
+                    runs.append(run)
+                    s = run["score"]
+                    print(f"  [{run['behavior']:>14}] {task['id']} (rep {rep}, "
+                          f"{run['faults_injected']} faults) answer={s['answer']!r}"
+                          + (f" error={run['error']}" if run["error"] else ""))
+
+    return {
+        "runs": runs,
+        "summary": summarize(runs),
+        "by_scenario": summarize_by_scenario(runs),
+    }
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Run AgentQuake tasks (no faults yet).")
-    parser.add_argument("--tasks", default=str(Path(__file__).parent / "tasks.json"))
+    parser = argparse.ArgumentParser(description="Run AgentQuake fault-injection experiments.")
+    parser.add_argument("--tasks", default=str(HERE / "tasks.json"))
+    parser.add_argument("--scenarios-file", default=str(HERE / "scenarios.json"))
     parser.add_argument("--task", action="append", help="only run these task IDs")
+    parser.add_argument("--scenario", action="append", help="fault scenarios to run (default: none)")
+    parser.add_argument("--all-scenarios", action="store_true", help="run every scenario")
+    parser.add_argument("--list-scenarios", action="store_true")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--seed", type=int, default=int(os.environ.get("SEED", "42")))
     args = parser.parse_args()
 
     config = env_config()
+    available = load_scenarios(Path(args.scenarios_file))
+
+    if args.list_scenarios:
+        for s in available.values():
+            print(f"  {s['name']:<16} {s.get('description', '')}")
+        return
+
+    names = list(available) if args.all_scenarios else (args.scenario or ["none"])
+    unknown = [n for n in names if n not in available]
+    if unknown:
+        raise SystemExit(f"Unknown scenario(s): {unknown}. Use --list-scenarios.")
+    scenarios = [available[n] for n in names]
+    if not config["chaos_control_url"] and any(s.get("fault", "none") != "none" for s in scenarios):
+        raise SystemExit("Fault scenarios need the chaos proxy: set CHAOS_CONTROL_URL "
+                         "(Docker Compose does this for you).")
+
     tasks = json.loads(Path(args.tasks).read_text(encoding="utf-8"))
     if args.task:
         tasks = [t for t in tasks if t["id"] in set(args.task)]
         if not tasks:
             raise SystemExit(f"No tasks match {args.task}")
 
-    llm = OpenAICompatibleLLM(config["llm_base_url"], config["llm_api_key"],
-                              config["llm_model"], config["temperature"])
+    llm = ChatCompletionsLLM(config["llm_base_url"], config["llm_api_key"],
+                             config["llm_model"], config["temperature"],
+                             max_retries=config["max_retries"])
+    chaos = ChaosControl(config["chaos_control_url"]) if config["chaos_control_url"] else None
+    total = len(tasks) * len(scenarios) * args.repeats
     print(f"Model: {config['llm_model']} at {config['llm_base_url']}")
-    result = asyncio.run(run_suite(tasks, llm, config, args.repeats, args.seed))
+    print(f"Plan: {len(tasks)} tasks x {len(scenarios)} scenarios x {args.repeats} repeats = {total} runs")
+
+    result = asyncio.run(run_suite(tasks, scenarios, llm, config, args.repeats, args.seed, chaos=chaos))
 
     out_dir = Path(config["results_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
     out_path = out_dir / f"run-{stamp}.json"
     safe_config = {k: v for k, v in config.items() if k != "llm_api_key"}
-    out_path.write_text(json.dumps({"config": safe_config, "base_seed": args.seed, **result}, indent=2),
-                        encoding="utf-8")
+    out_path.write_text(json.dumps({"config": safe_config, "base_seed": args.seed, **result},
+                                   indent=2), encoding="utf-8")
 
-    s = result["summary"]
-    print(f"\nAccuracy: {s['correct']}/{s['runs']} ({s['accuracy']:.0%})  outcomes={s['outcomes']}")
+    print("\n" + format_table(result["by_scenario"]))
+    print("\nhonest = failed but said so | SILENT = wrong answer with no warning | "
+          "faulted = runs where a fault actually hit")
     print(f"Saved {out_path}")
 
 
