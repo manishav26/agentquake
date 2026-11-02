@@ -41,6 +41,3 @@ services:
       RESULTS_DIR: /app/results
     volumes:
       - ./results:/app/results
-    extra_hosts:
-      # Lets the agent reach Docker Model Runner on Linux Docker Engine too.
-      - "model-runner.docker.internal:host-gateway"
