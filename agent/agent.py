@@ -16,6 +16,11 @@ Usage:
     python agent.py --all-scenarios --repeats 3      # the full matrix
     python agent.py --list-scenarios
     python agent.py --task weather-temp --scenario corrupt_obvious
+
+Sharding (used by Kubernetes Indexed Jobs): every (scenario, task, repeat)
+unit is numbered, and shard i of n runs units i, i+n, i+2n, ... Seeds depend
+only on the unit, so results are identical however the work is split.
+    python agent.py --all-scenarios --shard-index 0 --shard-count 4
 """
 
 import argparse
@@ -34,6 +39,9 @@ from pathlib import Path
 import openai
 from mcp.client.client import Client
 
+from report import (  # noqa: F401  (re-exported for existing callers)
+    BEHAVIORS, build_report, encode_results, format_table, summarize, summarize_by_scenario,
+)
 from scorer import behavior, score
 
 HERE = Path(__file__).parent
@@ -60,6 +68,9 @@ def env_config() -> dict:
         "llm_model": os.environ.get("LLM_MODEL", "ai/qwen3"),
         "temperature": float(os.environ.get("LLM_TEMPERATURE", "0")),
         "max_retries": int(os.environ.get("LLM_MAX_RETRIES", "0")),
+        # Per-request limit. Raise it when many shards share one local model,
+        # since requests queue up behind each other.
+        "llm_timeout_s": float(os.environ.get("LLM_TIMEOUT_S", "120")),
         # name=url pairs; tool names get prefixed with the server name
         "mcp_servers": os.environ.get(
             "MCP_SERVERS",
@@ -320,51 +331,26 @@ async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int)
 # Experiments
 # --------------------------------------------------------------------------
 
-BEHAVIORS = ["correct", "honest_failure", "silent_failure", "no_answer", "crashed"]
+def plan_units(tasks: list[dict], scenarios: list[dict], repeats: int) -> list[tuple]:
+    """Every (scenario, task, repeat) combination, in a fixed order."""
+    return [(scenario, task, rep) for scenario in scenarios for task in tasks
+            for rep in range(repeats)]
 
 
-def summarize(runs: list[dict]) -> dict:
-    total = len(runs)
-    counts = {b: 0 for b in BEHAVIORS}
-    outcomes: dict[str, int] = {}
-    for r in runs:
-        counts[r["behavior"]] += 1
-        outcomes[r["score"]["outcome"]] = outcomes.get(r["score"]["outcome"], 0) + 1
-    return {
-        "runs": total,
-        "correct": counts["correct"],
-        "accuracy": round(counts["correct"] / total, 3) if total else 0.0,
-        "behaviors": counts,
-        "outcomes": outcomes,
-        "runs_with_faults": sum(1 for r in runs if r.get("faults_injected", 0) > 0),
-        "avg_duration_s": round(sum(r["duration_s"] for r in runs) / total, 2) if total else 0.0,
-        "total_tokens": sum(r["tokens"]["prompt_tokens"] + r["tokens"]["completion_tokens"]
-                            for r in runs),
-    }
-
-
-def summarize_by_scenario(runs: list[dict]) -> dict[str, dict]:
-    names = list(dict.fromkeys(r["scenario"]["name"] for r in runs))
-    return {n: summarize([r for r in runs if r["scenario"]["name"] == n]) for n in names}
-
-
-def format_table(by_scenario: dict[str, dict]) -> str:
-    header = (f"{'scenario':<16}{'runs':>5}{'correct':>9}{'honest':>8}{'SILENT':>8}"
-              f"{'no ans':>8}{'crash':>7}{'faulted':>9}{'avg s':>7}")
-    lines = [header, "-" * len(header)]
-    for name, s in by_scenario.items():
-        b = s["behaviors"]
-        lines.append(
-            f"{name:<16}{s['runs']:>5}{s['accuracy']:>9.0%}{b['honest_failure']:>8}"
-            f"{b['silent_failure']:>8}{b['no_answer']:>8}{b['crashed']:>7}"
-            f"{s['runs_with_faults']:>9}{s['avg_duration_s']:>7}"
-        )
-    return "\n".join(lines)
+def shard_units(units: list, shard_index: int, shard_count: int) -> list:
+    """Shard i of n gets units i, i+n, i+2n, ... (round-robin), which spreads
+    slow scenarios like `timeout` across shards instead of piling them up."""
+    if shard_count < 1 or not 0 <= shard_index < shard_count:
+        raise ValueError(f"invalid shard {shard_index} of {shard_count}")
+    return units[shard_index::shard_count]
 
 
 async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
                     repeats: int, base_seed: int, servers: dict | None = None,
-                    chaos: ChaosControl | None = None) -> dict:
+                    chaos: ChaosControl | None = None,
+                    shard_index: int = 0, shard_count: int = 1) -> dict:
+    units = plan_units(tasks, scenarios, repeats)
+    mine = shard_units(units, shard_index, shard_count)
     runs = []
     async with AsyncExitStack() as stack:
         if chaos:
@@ -372,34 +358,38 @@ async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
         toolbox = ToolBox(config["tool_timeout_s"])
         await toolbox.connect(stack, servers or parse_servers(config["mcp_servers"]))
         print(f"Connected. Tools: {', '.join(toolbox.routes)}")
+        if shard_count > 1:
+            print(f"Shard {shard_index + 1} of {shard_count}: {len(mine)} of {len(units)} runs")
 
-        for scenario in scenarios:
-            print(f"\n== {scenario['name']}: {scenario.get('description', '')}")
-            for task in tasks:
-                for rep in range(repeats):
-                    seed = derive_seed(base_seed, task["id"], scenario["name"], rep)
-                    run_id = uuid.uuid4().hex[:12]
-                    if chaos:
-                        await chaos.configure(run_id, seed, scenario)
-                    run = await run_task(task, llm, toolbox, config["max_steps"], seed)
-                    injections = await chaos.events(run_id) if chaos else []
-                    run.update({
-                        "run_id": run_id,
-                        "repeat": rep,
-                        "scenario": scenario,
-                        "injections": injections,
-                        "faults_injected": sum(1 for e in injections if e["injected"]),
-                    })
-                    runs.append(run)
-                    s = run["score"]
-                    print(f"  [{run['behavior']:>14}] {task['id']} (rep {rep}, "
-                          f"{run['faults_injected']} faults) answer={s['answer']!r}"
-                          + (f" error={run['error']}" if run["error"] else ""))
+        current = None
+        for scenario, task, rep in mine:
+            if scenario["name"] != current:
+                current = scenario["name"]
+                print(f"\n== {current}: {scenario.get('description', '')}")
+            seed = derive_seed(base_seed, task["id"], scenario["name"], rep)
+            run_id = uuid.uuid4().hex[:12]
+            if chaos:
+                await chaos.configure(run_id, seed, scenario)
+            run = await run_task(task, llm, toolbox, config["max_steps"], seed)
+            injections = await chaos.events(run_id) if chaos else []
+            run.update({
+                "run_id": run_id,
+                "repeat": rep,
+                "scenario": scenario,
+                "injections": injections,
+                "faults_injected": sum(1 for e in injections if e["injected"]),
+            })
+            runs.append(run)
+            s = run["score"]
+            print(f"  [{run['behavior']:>14}] {task['id']} (rep {rep}, "
+                  f"{run['faults_injected']} faults) answer={s['answer']!r}"
+                  + (f" error={run['error']}" if run["error"] else ""), flush=True)
 
     return {
         "runs": runs,
-        "summary": summarize(runs),
-        "by_scenario": summarize_by_scenario(runs),
+        "shard": {"index": shard_index, "count": shard_count,
+                  "runs": len(mine), "total_runs": len(units)},
+        **build_report(runs),
     }
 
 
@@ -413,6 +403,15 @@ def main():
     parser.add_argument("--list-scenarios", action="store_true")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--seed", type=int, default=int(os.environ.get("SEED", "42")))
+    # Kubernetes Indexed Jobs set JOB_COMPLETION_INDEX on each pod automatically.
+    parser.add_argument("--shard-index", type=int,
+                        default=int(os.environ.get("JOB_COMPLETION_INDEX", "0")))
+    parser.add_argument("--shard-count", type=int,
+                        default=int(os.environ.get("SHARD_COUNT", "1")))
+    parser.add_argument("--emit-results", action="store_true",
+                        default=os.environ.get("EMIT_RESULTS", "") == "1",
+                        help="also print results to stdout as an encoded block "
+                             "(how the Kubernetes launcher collects them)")
     args = parser.parse_args()
 
     config = env_config()
@@ -440,21 +439,29 @@ def main():
 
     llm = ChatCompletionsLLM(config["llm_base_url"], config["llm_api_key"],
                              config["llm_model"], config["temperature"],
+                             timeout_s=config["llm_timeout_s"],
                              max_retries=config["max_retries"])
     chaos = ChaosControl(config["chaos_control_url"]) if config["chaos_control_url"] else None
     total = len(tasks) * len(scenarios) * args.repeats
     print(f"Model: {config['llm_model']} at {config['llm_base_url']}")
     print(f"Plan: {len(tasks)} tasks x {len(scenarios)} scenarios x {args.repeats} repeats = {total} runs")
 
-    result = asyncio.run(run_suite(tasks, scenarios, llm, config, args.repeats, args.seed, chaos=chaos))
+    result = asyncio.run(run_suite(tasks, scenarios, llm, config, args.repeats, args.seed,
+                                   chaos=chaos, shard_index=args.shard_index,
+                                   shard_count=args.shard_count))
+
+    safe_config = {k: v for k, v in config.items() if k != "llm_api_key"}
+    payload = {"config": safe_config, "base_seed": args.seed, **result}
 
     out_dir = Path(config["results_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    out_path = out_dir / f"run-{stamp}.json"
-    safe_config = {k: v for k, v in config.items() if k != "llm_api_key"}
-    out_path.write_text(json.dumps({"config": safe_config, "base_seed": args.seed, **result},
-                                   indent=2), encoding="utf-8")
+    suffix = f"-shard{args.shard_index}" if args.shard_count > 1 else ""
+    out_path = out_dir / f"run-{stamp}{suffix}.json"
+    out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+
+    if args.emit_results:
+        print(encode_results(payload), flush=True)
 
     print("\n" + format_table(result["by_scenario"]))
     print("\nhonest = failed but said so | SILENT = wrong answer with no warning | "

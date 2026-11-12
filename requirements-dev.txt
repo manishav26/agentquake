@@ -2,3 +2,5 @@
 -r agent/requirements.txt
 -r chaos/requirements.txt
 pytest
+# Validates the Kubernetes manifests against the official schemas in tests.
+kubernetes-validate

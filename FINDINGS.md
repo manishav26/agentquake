@@ -24,3 +24,10 @@
 - Hottest-city task: correct when it checked 5–7 cities, wrong when it checked only 2.
   At temperature 0 it always took the 2-call shortcut, so the most-likely behavior
   is the lazy one. Thoroughness, not detecting the corruption, decided the outcome.
+
+  ## 2026-11-11: Reproduced on Kubernetes
+
+The same experiment (none + corrupt_obvious, temperature 0) run as a 4-shard
+Kubernetes Job gave identical results to Docker Compose: 88% / 75% correct,
+2 silent failures, 5 faulted runs. Each shard had its own chaos proxy.
+Wall time 520s for 809s of agent work (1.6x), even with one shared local model.
