@@ -4,7 +4,7 @@
 
 AgentQuake deliberately breaks the tools and data an AI agent depends on, scores how the agent behaves, and turns every failure into a permanent regression test.
 
-> **Status: Phase 2 of 6.** The agent, mock MCP tools, chaos proxy, and fault experiments are working in Docker. Kubernetes comes in Phase 3.
+> **Status: Phase 3 of 6.** Experiments run in Docker Compose or as sharded Kubernetes Jobs, each shard with its own chaos proxy.
 
 ## Why
 
@@ -80,10 +80,15 @@ agentquake/
 │   ├── proxy.py           # MCP chaos proxy + control API
 │   └── faults.py          # fault logic (pure, seeded, deterministic)
 ├── agent/
-│   ├── agent.py           # tool-using agent + experiment runner
+│   ├── agent.py           # tool-using agent + experiment runner (shardable)
 │   ├── scorer.py          # scoring and behavior labels
+│   ├── report.py          # summaries + moving results through pod logs
 │   ├── tasks.json         # 8 tasks with known correct answers
 │   └── scenarios.json     # fault scenarios
+├── k8s/
+│   ├── aq.py              # Kubernetes launcher: build, up, check, run, collect
+│   ├── infra.yaml         # namespace + tool server Deployments/Services
+│   └── kind-config.yaml   # local cluster definition
 └── results/               # one JSON file per experiment
 ```
 
@@ -128,15 +133,49 @@ A full `--all-scenarios` run is 80 agent runs. With a local model expect it to t
 docker compose down
 ```
 
+## Running on Kubernetes
+
+The same experiments can run as Kubernetes Jobs. Each experiment becomes **one Indexed Job split into shards**, and every shard pod gets **its own private chaos proxy** as a native sidecar, so shards run in parallel without interfering:
+
+```
+Job "aq-20261112-..." (Indexed, N shards)
+├── pod 0 ── chaos sidecar ── agent  ─┐
+├── pod 1 ── chaos sidecar ── agent  ─┼──> weather, jobs   (shared Deployments)
+└── pod N ── chaos sidecar ── agent  ─┘
+```
+
+Every (scenario, task, repeat) run is numbered and dealt out round-robin, and seeds depend only on the run, so **results are identical however many shards you use**. Each shard prints its results into its pod log; the launcher reads them back with `kubectl logs`, merges them, and prints the usual table.
+
+**Prerequisites:** Docker Desktop, [kind](https://kind.sigs.k8s.io/) and kubectl (`brew install kind kubectl`), Kubernetes 1.29+ (for native sidecars; kind's default is newer).
+
+```bash
+kind create cluster --config k8s/kind-config.yaml   # once
+python k8s/aq.py build        # build the 3 images and load them into kind
+python k8s/aq.py up           # tool servers + LLM settings from your .env
+python k8s/aq.py check        # can pods reach the model?
+
+python k8s/aq.py run --scenario none --scenario corrupt_obvious --shards 4
+python k8s/aq.py run --all-scenarios --repeats 3 --shards 8 --parallelism 4
+```
+
+Results are saved to `results/k8s-<experiment>.json`, including how long the Job took versus the total agent time.
+
+Other commands: `run --dry-run` (print the Job manifest), `run --no-wait` + `collect <name>`, `list`, and `down` (delete everything). Delete the cluster with `kind delete cluster --name agentquake`.
+
+**If `check` can't reach the model**, the address in `.env` may only work from Docker Compose. Docker Model Runner's TCP port (Settings → AI, default 12434) is another route; set `K8S_LLM_BASE_URL=http://host.docker.internal:12434/engines/v1` in `.env`, then run `up` and `check` again.
+
+**On parallelism:** with a local model, every shard shares one model, so requests queue and more shards won't make it much faster (the timeout is raised to 600s to allow for this). The parallel speedup shows up with a cloud API or several model servers.
+
 ## Tests
 
 ```bash
 pip install -r requirements-dev.txt
 cd agent && python -m pytest -q
 cd ../chaos && python -m pytest -q
+cd ../k8s && python -m pytest -q
 ```
 
-The tests run the real tool servers and the real chaos proxy in memory with a scripted LLM, so they need no network, Docker, or API key. They cover every fault type, targeting, fault rates, seeded replay, the control API, and how each fault changes the agent's behavior label.
+The tests run the real tool servers and the real chaos proxy in memory with a scripted LLM, so they need no network, Docker, cluster, or API key. They cover every fault type, targeting, fault rates, seeded replay, the control API, and how each fault changes the agent's behavior label. The Kubernetes tests validate every manifest against the official schemas (1.30 and 1.33) in strict mode, and run a simulated cluster that executes each shard for real, checking that sharded results match a single-process run, that a retried shard is handled, and that a broken shard is reported.
 
 ## Roadmap
 
@@ -144,8 +183,8 @@ The tests run the real tool servers and the real chaos proxy in memory with a sc
 |---|---|---|
 | 1 | Agent + MCP tools in Docker, baseline scoring | ✅ Done |
 | 2 | Chaos proxy: latency, timeouts, errors, empty/corrupted/truncated data, seeded and replayable | ✅ Done |
-| 3 | Kubernetes (kind/k3d), experiment runner as Jobs, Helm chart | Next |
-| 4 | Judge (rules + LLM-as-judge), model comparison, τ-bench tasks | |
+| 3 | Kubernetes: sharded Indexed Jobs, chaos proxy as a native sidecar, launcher | ✅ Done |
+| 4 | Judge (rules + LLM-as-judge), model comparison, τ-bench tasks | Next |
 | 5 | Failure capture, regression library, repeated-run pass rates, CI gate | |
 | 6 | Prompt injection (InjecAgent, AgentDojo), defense layer, Grafana dashboard | |
 

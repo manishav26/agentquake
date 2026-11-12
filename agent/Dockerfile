@@ -6,7 +6,7 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY agent.py scorer.py tasks.json scenarios.json ./
+COPY agent.py scorer.py report.py tasks.json scenarios.json ./
 RUN useradd --create-home appuser && mkdir -p /app/results && chown appuser /app/results
 USER appuser
 

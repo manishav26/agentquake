@@ -1,0 +1,140 @@
+# Long-running AgentQuake infrastructure: the namespace and the two tool
+# servers. Experiments are not here: the launcher (k8s/aq.py) creates one
+# Kubernetes Job per experiment, and each Job pod brings its own chaos proxy.
+#
+#   kubectl apply -f k8s/infra.yaml      (or: python k8s/aq.py up)
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: agentquake
+  labels:
+    app.kubernetes.io/part-of: agentquake
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: weather
+  namespace: agentquake
+  labels:
+    app.kubernetes.io/name: weather
+    app.kubernetes.io/part-of: agentquake
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: weather
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: weather
+        app.kubernetes.io/part-of: agentquake
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: weather
+          image: agentquake-tools:dev
+          imagePullPolicy: Never   # built locally and loaded into the cluster
+          command: ["python", "weather_server.py"]
+          env:
+            - name: PORT
+              value: "8000"
+          ports:
+            - name: mcp
+              containerPort: 8000
+          # The MCP endpoint answers a plain GET with a 4xx, so check the port.
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: weather
+  namespace: agentquake
+  labels:
+    app.kubernetes.io/part-of: agentquake
+spec:
+  selector:
+    app.kubernetes.io/name: weather
+  ports:
+    - name: mcp
+      port: 8000
+      targetPort: mcp
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: jobs
+  namespace: agentquake
+  labels:
+    app.kubernetes.io/name: jobs
+    app.kubernetes.io/part-of: agentquake
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: jobs
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: jobs
+        app.kubernetes.io/part-of: agentquake
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+      containers:
+        - name: jobs
+          image: agentquake-tools:dev
+          imagePullPolicy: Never
+          command: ["python", "jobs_server.py"]
+          env:
+            - name: PORT
+              value: "8001"
+          ports:
+            - name: mcp
+              containerPort: 8001
+          readinessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 3
+          livenessProbe:
+            tcpSocket:
+              port: mcp
+            periodSeconds: 10
+          resources:
+            requests: {cpu: 50m, memory: 64Mi}
+            limits: {memory: 256Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: jobs
+  namespace: agentquake
+  labels:
+    app.kubernetes.io/part-of: agentquake
+spec:
+  selector:
+    app.kubernetes.io/name: jobs
+  ports:
+    - name: mcp
+      port: 8001
+      targetPort: mcp
