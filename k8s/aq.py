@@ -419,7 +419,7 @@ def cmd_up(a, kubectl):
     if not env_path.exists():
         raise AQError(f"{env_path} not found. Copy .env.example to .env first.")
     kubectl.apply(build_llm_secret(read_env_file(env_path)))
-    print(f"Stored LLM settings from {env_path} in secret '{LLM_SECRET}'")
+    print(f"Stored LLM settings from {env_path} in the cluster")
     for dep in ("weather", "jobs"):
         kubectl.run(["rollout", "status", f"deployment/{dep}", "-n", NAMESPACE,
                      "--timeout=180s"])

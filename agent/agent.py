@@ -83,7 +83,6 @@ def env_config() -> dict:
         "llm_base_url": os.environ.get(
             "LLM_BASE_URL", "http://model-runner.docker.internal/engines/v1"
         ),
-        "llm_api_key": os.environ.get("LLM_API_KEY", "not-needed-for-local"),
         "llm_model": os.environ.get("LLM_MODEL", "ai/qwen3"),
         "temperature": float(os.environ.get("LLM_TEMPERATURE", "0")),
         "max_retries": int(os.environ.get("LLM_MAX_RETRIES", "0")),
@@ -548,7 +547,7 @@ def main():
     for t in tasks:  # fail now, not mid-run, if a policy variant file is missing
         system_prompt(t, config["policy_variant"])
 
-    llm = ChatCompletionsLLM(config["llm_base_url"], config["llm_api_key"],
+    llm = ChatCompletionsLLM(config["llm_base_url"], os.environ.get("LLM_API_KEY", "not-needed-for-local"),
                              config["llm_model"], config["temperature"],
                              timeout_s=config["llm_timeout_s"],
                              max_retries=config["max_retries"],
@@ -567,8 +566,7 @@ def main():
                                    chaos=chaos, shard_index=args.shard_index,
                                    shard_count=args.shard_count, store=store))
 
-    safe_config = {k: v for k, v in config.items() if k != "llm_api_key"}
-    payload = {"config": safe_config, "suite": args.suite, "base_seed": args.seed, **result}
+    payload = {"config": config, "suite": args.suite, "base_seed": args.seed, **result}
 
     out_dir = Path(config["results_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
