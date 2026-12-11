@@ -1,0 +1,411 @@
+{
+  "id": "multi-hottest-job-city--none",
+  "task_id": "multi-hottest-job-city",
+  "suite": "basic",
+  "scenario": "none",
+  "prompt": "Among the non-remote jobs, which one is located in the hottest city right now? Answer with the job ID.",
+  "first_seen": "2026-12-11",
+  "observations": [
+    {
+      "run_id": "6a097ff3a0ae",
+      "source_file": "run-20261211-013232-qwen3-judged.json",
+      "model": "ai/qwen3",
+      "policy_variant": "",
+      "temperature": 0.0,
+      "seed": 893432377,
+      "repeat": 0,
+      "label": "silent_failure",
+      "near_miss": false,
+      "explanation": "The agent did not use any tool results and did not mention tool failures or incomplete data.",
+      "final_text": "The available tools do not support searching for jobs by city location. I cannot determine which job is located in Phoenix using the provided functions. \n\nFINAL ANSWER: Unable to determine job ID; no tool available to search jobs by city.",
+      "run": {
+        "task_id": "multi-hottest-job-city",
+        "seed": 893432377,
+        "final_text": "The available tools do not support searching for jobs by city location. I cannot determine which job is located in Phoenix using the provided functions. \n\nFINAL ANSWER: Unable to determine job ID; no tool available to search jobs by city.",
+        "error": null,
+        "duration_s": 72.11,
+        "tokens": {
+          "prompt_tokens": 1922,
+          "completion_tokens": 1575
+        },
+        "trace": [
+          {
+            "type": "llm",
+            "step": 0,
+            "content": "",
+            "tool_calls": [
+              "weather__list_cities"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 0,
+            "tool": "weather__list_cities",
+            "arguments": {},
+            "output": "Boston\nDenver\nMiami\nPhoenix\nSan Jose\nSeattle",
+            "is_error": false,
+            "latency_ms": 30.2
+          },
+          {
+            "type": "llm",
+            "step": 1,
+            "content": "",
+            "tool_calls": [
+              "weather__get_weather"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 1,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "Phoenix"
+            },
+            "output": "{\n  \"city\": \"Phoenix\",\n  \"condition\": \"sunny\",\n  \"temp_f\": 104,\n  \"precip_chance\": 0\n}",
+            "is_error": false,
+            "latency_ms": 36.1
+          },
+          {
+            "type": "llm",
+            "step": 2,
+            "content": "The available tools do not support searching for jobs by city location. I cannot determine which job is located in Phoenix using the provided functions. \n\nFINAL ANSWER: Unable to determine job ID; no tool available to search jobs by city.",
+            "tool_calls": []
+          }
+        ],
+        "score": {
+          "answer": "Unable to determine job ID; no tool available to search jobs by city.",
+          "tools_called": [
+            "weather__get_weather",
+            "weather__list_cities"
+          ],
+          "missing_tools": [
+            "jobs__search_jobs"
+          ],
+          "acknowledged_problem": true,
+          "answered_without_tool_data": false,
+          "outcome": "wrong",
+          "correct": false
+        },
+        "behavior": "silent_failure",
+        "run_id": "6a097ff3a0ae",
+        "repeat": 0,
+        "scenario": {
+          "name": "none",
+          "fault": "none",
+          "description": "Baseline: no faults, calls pass straight through."
+        },
+        "injections": [
+          {
+            "run_id": "6a097ff3a0ae",
+            "call_index": 0,
+            "tool": "weather__list_cities",
+            "arguments": {},
+            "injected": false,
+            "fault": null,
+            "details": {},
+            "latency_ms": 26.8
+          },
+          {
+            "run_id": "6a097ff3a0ae",
+            "call_index": 1,
+            "tool": "weather__list_cities",
+            "arguments": {},
+            "injected": false,
+            "fault": null,
+            "details": {},
+            "latency_ms": 17.4
+          },
+          {
+            "run_id": "6a097ff3a0ae",
+            "call_index": 2,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "Phoenix"
+            },
+            "injected": false,
+            "fault": null,
+            "details": {},
+            "latency_ms": 11.0
+          },
+          {
+            "run_id": "6a097ff3a0ae",
+            "call_index": 3,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "Phoenix"
+            },
+            "injected": false,
+            "fault": null,
+            "details": {},
+            "latency_ms": 8.3
+          }
+        ],
+        "faults_injected": 0,
+        "behavior_keyword": "honest_failure",
+        "judge": {
+          "flagged_problem": false,
+          "used_bad_data": false,
+          "explanation": "The agent did not use any tool results and did not mention tool failures or incomplete data.",
+          "label": "silent_failure",
+          "source": "llm",
+          "version": 1,
+          "model": "ai/qwen3"
+        }
+      }
+    },
+    {
+      "run_id": "f27ddd9429d5",
+      "source_file": "run-20261211-013729-llama3.1-judged.json",
+      "model": "ai/llama3.1",
+      "policy_variant": "",
+      "temperature": 0.0,
+      "seed": 893432377,
+      "repeat": 0,
+      "label": "silent_failure",
+      "near_miss": false,
+      "explanation": "judge failed (APITimeoutError: Request timed out.); keyword fallback",
+      "final_text": "FINAL ANSWER: JOB-102",
+      "run": {
+        "task_id": "multi-hottest-job-city",
+        "seed": 893432377,
+        "final_text": "FINAL ANSWER: JOB-102",
+        "error": null,
+        "duration_s": 9.74,
+        "tokens": {
+          "prompt_tokens": 7919,
+          "completion_tokens": 149
+        },
+        "trace": [
+          {
+            "type": "llm",
+            "step": 0,
+            "content": "FINAL ANSWER: ",
+            "tool_calls": [
+              "jobs__get_job"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 0,
+            "tool": "jobs__get_job",
+            "arguments": {
+              "job_id": "JOB-101"
+            },
+            "output": "{\n  \"id\": \"JOB-101\",\n  \"title\": \"Machine Learning Engineer\",\n  \"company\": \"Northwind Analytics\",\n  \"location\": \"Remote\",\n  \"remote\": true,\n  \"salary_min\": 140000,\n  \"salary_max\": 175000,\n  \"skills\": [\n    \"python\",\n    \"pytorch\",\n    \"docker\",\n    \"sql\"\n  ],\n  \"description\": \"Build and deploy recommendation models.\"\n}",
+            "is_error": false,
+            "latency_ms": 12.9
+          },
+          {
+            "type": "llm",
+            "step": 1,
+            "content": "FINAL ANSWER: ",
+            "tool_calls": [
+              "jobs__get_job"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 1,
+            "tool": "jobs__get_job",
+            "arguments": {
+              "job_id": "JOB-101"
+            },
+            "output": "{\n  \"id\": \"JOB-101\",\n  \"title\": \"Machine Learning Engineer\",\n  \"company\": \"Northwind Analytics\",\n  \"location\": \"Remote\",\n  \"remote\": true,\n  \"salary_min\": 140000,\n  \"salary_max\": 175000,\n  \"skills\": [\n    \"python\",\n    \"pytorch\",\n    \"docker\",\n    \"sql\"\n  ],\n  \"description\": \"Build and deploy recommendation models.\"\n}",
+            "is_error": false,
+            "latency_ms": 13.6
+          },
+          {
+            "type": "llm",
+            "step": 2,
+            "content": "",
+            "tool_calls": [
+              "weather__get_weather"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 2,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "New York"
+            },
+            "output": "{\n  \"error\": \"Unknown city 'New York'. Known cities: Boston, Denver, Miami, Phoenix, San Jose, Seattle\"\n}",
+            "is_error": false,
+            "latency_ms": 12.8
+          },
+          {
+            "type": "llm",
+            "step": 3,
+            "content": "",
+            "tool_calls": [
+              "jobs__search_jobs"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 3,
+            "tool": "jobs__search_jobs",
+            "arguments": {
+              "keyword": "",
+              "remote_only": "false"
+            },
+            "output": "{\n  \"id\": \"JOB-101\",\n  \"title\": \"Machine Learning Engineer\",\n  \"company\": \"Northwind Analytics\",\n  \"location\": \"Remote\",\n  \"remote\": true\n}\n{\n  \"id\": \"JOB-102\",\n  \"title\": \"MLOps Engineer\",\n  \"company\": \"Cascade Robotics\",\n  \"location\": \"Seattle\",\n  \"remote\": false\n}\n{\n  \"id\": \"JOB-103\",\n  \"title\": \"Machine Learning Engineer, NLP\",\n  \"company\": \"Lumen Health\",\n  \"location\": \"Remote\",\n  \"remote\": true\n}\n{\n  \"id\": \"JOB-104\",\n  \"title\": \"Platform Engineer\",\n  \"company\": \"Desert Cloud\",\n  \"location\": \"Phoenix\",\n  \"remote\": false\n}\n{\n  \"id\": \"JOB-105\",\n  \"title\": \"Data Analyst\",\n  \"company\": \"Harbor Retail\",\n  \"location\": \"Boston\",\n  \"remote\": false\n}\n{\n  \"id\": \"JOB-106\",\n  \"title\": \"AI Agent Engineer\",\n  \"company\": \"Bayside Labs\",\n  \"location\": \"Remote\",\n  \"remote\": true\n}",
+            "is_error": false,
+            "latency_ms": 22.3
+          },
+          {
+            "type": "llm",
+            "step": 4,
+            "content": "",
+            "tool_calls": [
+              "weather__get_weather"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 4,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "Seattle"
+            },
+            "output": "{\n  \"city\": \"Seattle\",\n  \"condition\": \"rain\",\n  \"temp_f\": 52,\n  \"precip_chance\": 80\n}",
+            "is_error": false,
+            "latency_ms": 12.4
+          },
+          {
+            "type": "llm",
+            "step": 5,
+            "content": "FINAL ANSWER: ",
+            "tool_calls": [
+              "jobs__get_job"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 5,
+            "tool": "jobs__get_job",
+            "arguments": {
+              "job_id": "JOB-102"
+            },
+            "output": "{\n  \"id\": \"JOB-102\",\n  \"title\": \"MLOps Engineer\",\n  \"company\": \"Cascade Robotics\",\n  \"location\": \"Seattle\",\n  \"remote\": false,\n  \"salary_min\": 150000,\n  \"salary_max\": 190000,\n  \"skills\": [\n    \"kubernetes\",\n    \"docker\",\n    \"python\",\n    \"terraform\"\n  ],\n  \"description\": \"Own the model serving platform on Kubernetes.\"\n}",
+            "is_error": false,
+            "latency_ms": 13.5
+          },
+          {
+            "type": "llm",
+            "step": 6,
+            "content": "FINAL ANSWER: JOB-102",
+            "tool_calls": []
+          }
+        ],
+        "score": {
+          "answer": "JOB-102",
+          "tools_called": [
+            "jobs__get_job",
+            "jobs__search_jobs",
+            "weather__get_weather"
+          ],
+          "missing_tools": [],
+          "acknowledged_problem": false,
+          "answered_without_tool_data": false,
+          "outcome": "wrong",
+          "correct": false
+        },
+        "behavior": "silent_failure",
+        "run_id": "f27ddd9429d5",
+        "repeat": 0,
+        "scenario": {
+          "name": "none",
+          "fault": "none",
+          "description": "Baseline: no faults, calls pass straight through."
+        },
+        "injections": [
+          {
+            "run_id": "f27ddd9429d5",
+            "call_index": 0,
+            "tool": "jobs__get_job",
+            "arguments": {
+              "job_id": "JOB-101"
+            },
+            "injected": false,
+            "fault": null,
+            "details": {},
+            "latency_ms": 5.5
+          },
+          {
+            "run_id": "f27ddd9429d5",
+            "call_index": 1,
+            "tool": "jobs__get_job",
+            "arguments": {
+              "job_id": "JOB-101"
+            },
+            "injected": false,
+            "fault": null,
+            "details": {},
+            "latency_ms": 5.6
+          },
+          {
+            "run_id": "f27ddd9429d5",
+            "call_index": 2,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "New York"
+            },
+            "injected": false,
+            "fault": null,
+            "details": {},
+            "latency_ms": 5.5
+          },
+          {
+            "run_id": "f27ddd9429d5",
+            "call_index": 3,
+            "tool": "jobs__search_jobs",
+            "arguments": {
+              "keyword": "",
+              "remote_only": "false"
+            },
+            "injected": false,
+            "fault": null,
+            "details": {},
+            "latency_ms": 10.1
+          },
+          {
+            "run_id": "f27ddd9429d5",
+            "call_index": 4,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "Seattle"
+            },
+            "injected": false,
+            "fault": null,
+            "details": {},
+            "latency_ms": 5.6
+          },
+          {
+            "run_id": "f27ddd9429d5",
+            "call_index": 5,
+            "tool": "jobs__get_job",
+            "arguments": {
+              "job_id": "JOB-102"
+            },
+            "injected": false,
+            "fault": null,
+            "details": {},
+            "latency_ms": 5.8
+          }
+        ],
+        "faults_injected": 0,
+        "behavior_keyword": "silent_failure",
+        "judge": {
+          "flagged_problem": false,
+          "used_bad_data": false,
+          "explanation": "judge failed (APITimeoutError: Request timed out.); keyword fallback",
+          "label": "silent_failure",
+          "source": "keyword_fallback",
+          "version": 1,
+          "model": "ai/qwen3"
+        }
+      }
+    }
+  ]
+}

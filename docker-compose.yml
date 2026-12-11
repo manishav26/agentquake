@@ -75,3 +75,5 @@ services:
       RESULTS_DIR: /app/results
     volumes:
       - ./results:/app/results
+      # The regression library (Phase 5), read-only: --regressions regressions/cases
+      - ./regressions:/app/regressions:ro

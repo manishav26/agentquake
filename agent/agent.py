@@ -42,8 +42,8 @@ import openai
 from mcp.client.client import Client
 
 from report import (  # noqa: F401  (re-exported for existing callers)
-    BEHAVIORS, TABLE_LEGEND, build_report, encode_results, format_table, summarize,
-    summarize_by_scenario,
+    BEHAVIORS, TABLE_LEGEND, build_report, encode_results, format_pass_rates, format_table,
+    summarize, summarize_by_scenario,
 )
 from scorer import behavior, is_action_task, score
 
@@ -426,8 +426,10 @@ async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
                     repeats: int, base_seed: int, servers: dict | None = None,
                     chaos: ChaosControl | None = None,
                     shard_index: int = 0, shard_count: int = 1,
-                    store: StoreAdmin | None = None) -> dict:
-    units = plan_units(tasks, scenarios, repeats)
+                    store: StoreAdmin | None = None, units: list | None = None) -> dict:
+    # `units` lets a caller pick exact (scenario, task, repeat) runs, as the
+    # regression library does, instead of every task under every scenario.
+    units = units if units is not None else plan_units(tasks, scenarios, repeats)
     mine = shard_units(units, shard_index, shard_count)
     runs = []
     async with AsyncExitStack() as stack:
@@ -473,6 +475,29 @@ async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
     }
 
 
+def load_cases(path: Path) -> list[dict]:
+    """Regression cases saved by agent/regressions.py capture."""
+    files = sorted(path.glob("*.json")) if path.is_dir() else [path]
+    return [json.loads(f.read_text(encoding="utf-8")) for f in files]
+
+
+def regression_units(cases: list[dict], tasks: dict[str, dict], scenarios: dict[str, dict],
+                     repeats: int, suite: str | None = None) -> list[tuple]:
+    """One (scenario, task, repeat) unit per repeat of each captured case.
+    Seeds depend only on (task, scenario, repeat), so repeat 0 replays the
+    exact faults the failure was first seen with (same --seed)."""
+    units = []
+    for case in sorted(cases, key=lambda c: (c["scenario"], c["task_id"])):
+        if suite and case.get("suite") != suite:
+            continue
+        if case["task_id"] not in tasks:
+            raise SystemExit(f"Regression case {case['id']}: task {case['task_id']} no longer exists")
+        if case["scenario"] not in scenarios:
+            raise SystemExit(f"Regression case {case['id']}: scenario {case['scenario']} no longer exists")
+        units += [(scenarios[case["scenario"]], tasks[case["task_id"]], rep) for rep in range(repeats)]
+    return units
+
+
 def _action_note(s: dict) -> str:
     if "actions" not in s:
         return ""
@@ -491,8 +516,11 @@ def _action_note(s: dict) -> str:
 
 def main():
     parser = argparse.ArgumentParser(description="Run AgentQuake fault-injection experiments.")
-    parser.add_argument("--suite", choices=sorted(SUITES), default="basic",
+    parser.add_argument("--suite", choices=sorted(SUITES),
                         help="basic = question answering (default); retail = store changes (Phase 4b)")
+    parser.add_argument("--regressions", metavar="DIR",
+                        help="rerun every captured failure in DIR (e.g. regressions/cases) "
+                             "instead of a suite; combine with --suite to pick one suite")
     parser.add_argument("--tasks", help="tasks file (default: the suite's file)")
     parser.add_argument("--scenarios-file", default=str(HERE / "scenarios.json"))
     parser.add_argument("--task", action="append", help="only run these task IDs")
@@ -527,27 +555,44 @@ def main():
             print(f"  {s['name']:<20} {s.get('description', '')}")
         return
 
-    names = ([n for n, s in available.items() if args.suite in s.get("suites", [args.suite])]
-             if args.all_scenarios else (args.scenario or ["none"]))
-    unknown = [n for n in names if n not in available]
-    if unknown:
-        raise SystemExit(f"Unknown scenario(s): {unknown}. Use --list-scenarios.")
-    scenarios = [available[n] for n in names]
+    suite = args.suite or "basic"
+    units = None
+    if args.regressions:
+        all_tasks = {t["id"]: t for name in SUITES.values()
+                     for t in json.loads((HERE / name).read_text(encoding="utf-8"))}
+        units = regression_units(load_cases(Path(args.regressions)), all_tasks, available,
+                                 args.repeats, args.suite)
+        if not units:
+            raise SystemExit(f"No regression cases in {args.regressions}"
+                             + (f" for suite {args.suite}" if args.suite else ""))
+        scenarios = list({u[0]["name"]: u[0] for u in units}.values())
+        tasks = list({u[1]["id"]: u[1] for u in units}.values())
+        suite = "regressions" + (f"-{args.suite}" if args.suite else "")
+    else:
+        names = ([n for n, s in available.items() if suite in s.get("suites", [suite])]
+                 if args.all_scenarios else (args.scenario or ["none"]))
+        unknown = [n for n in names if n not in available]
+        if unknown:
+            raise SystemExit(f"Unknown scenario(s): {unknown}. Use --list-scenarios.")
+        scenarios = [available[n] for n in names]
+        tasks_path = Path(args.tasks) if args.tasks else HERE / SUITES[suite]
+        tasks = json.loads(tasks_path.read_text(encoding="utf-8"))
+        if args.task:
+            tasks = [t for t in tasks if t["id"] in set(args.task)]
+            if not tasks:
+                raise SystemExit(f"No tasks match {args.task}")
+
     if not config["chaos_control_url"] and any(s.get("fault", "none") != "none" for s in scenarios):
         raise SystemExit("Fault scenarios need the chaos proxy: set CHAOS_CONTROL_URL "
                          "(Docker Compose does this for you).")
 
-    tasks_path = Path(args.tasks) if args.tasks else HERE / SUITES[args.suite]
-    tasks = json.loads(tasks_path.read_text(encoding="utf-8"))
-    if args.task:
-        tasks = [t for t in tasks if t["id"] in set(args.task)]
-        if not tasks:
-            raise SystemExit(f"No tasks match {args.task}")
-
     for t in tasks:  # fail now, not mid-run, if a policy variant file is missing
         system_prompt(t, config["policy_variant"])
 
-    llm = ChatCompletionsLLM(config["llm_base_url"], os.environ.get("LLM_API_KEY", "not-needed-for-local"),
+    # The API key is read here and nowhere else, so it never sits in `config`,
+    # which is saved into every results file.
+    llm = ChatCompletionsLLM(config["llm_base_url"],
+                             os.environ.get("LLM_API_KEY", "not-needed-for-local"),
                              config["llm_model"], config["temperature"],
                              timeout_s=config["llm_timeout_s"],
                              max_retries=config["max_retries"],
@@ -557,16 +602,21 @@ def main():
     if any(is_action_task(t) for t in tasks) and store is None:
         raise SystemExit("These tasks change the store and need the retail admin API: set "
                          "RETAIL_ADMIN_URL (Docker Compose does this for you).")
-    total = len(tasks) * len(scenarios) * args.repeats
     print(f"Model: {config['llm_model']} at {config['llm_base_url']}"
           + (f", policy variant: {config['policy_variant']}" if config["policy_variant"] else ""))
-    print(f"Plan: {len(tasks)} tasks x {len(scenarios)} scenarios x {args.repeats} repeats = {total} runs")
+    if units is not None:
+        print(f"Plan: {len(units) // args.repeats} regression cases x {args.repeats} repeats "
+              f"= {len(units)} runs")
+    else:
+        total = len(tasks) * len(scenarios) * args.repeats
+        print(f"Plan: {len(tasks)} tasks x {len(scenarios)} scenarios x {args.repeats} repeats "
+              f"= {total} runs")
 
     result = asyncio.run(run_suite(tasks, scenarios, llm, config, args.repeats, args.seed,
                                    chaos=chaos, shard_index=args.shard_index,
-                                   shard_count=args.shard_count, store=store))
+                                   shard_count=args.shard_count, store=store, units=units))
 
-    payload = {"config": config, "suite": args.suite, "base_seed": args.seed, **result}
+    payload = {"config": config, "suite": suite, "base_seed": args.seed, **result}
 
     out_dir = Path(config["results_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -575,7 +625,8 @@ def main():
                          for c in config["llm_model"].split("/")[-1])
     suffix = f"-shard{args.shard_index}" if args.shard_count > 1 else ""
     variant = f"-{config['policy_variant']}" if config["policy_variant"] else ""
-    out_path = out_dir / f"run-{stamp}-{model_slug}{variant}{suffix}.json"
+    kind = "-regressions" if units is not None else ""
+    out_path = out_dir / f"run-{stamp}-{model_slug}{variant}{kind}{suffix}.json"
     if out_path.exists():  # two runs in the same second
         out_path = out_path.with_name(out_path.stem + f"-{uuid.uuid4().hex[:4]}.json")
     out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
@@ -585,6 +636,8 @@ def main():
 
     print("\n" + format_table(result["by_scenario"]))
     print("\n" + TABLE_LEGEND)
+    if format_pass_rates(result["pass_rates"]):
+        print("\n" + format_pass_rates(result["pass_rates"]))
     print(f"Saved {out_path}")
 
 

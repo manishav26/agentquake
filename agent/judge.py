@@ -50,7 +50,7 @@ from pathlib import Path
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE))
 
-from report import TABLE_LEGEND, build_report, format_table  # noqa: E402
+from report import TABLE_LEGEND, build_report, format_pass_rates, format_table  # noqa: E402
 from scorer import acknowledged_problem, is_action_task, score  # noqa: E402
 
 JUDGE_VERSION = 1
@@ -519,6 +519,8 @@ async def run_cli(a):
         out_path.write_text(json.dumps(data, indent=2), encoding="utf-8")
         print("\n" + format_table(data["by_scenario"]))
         print("\n" + TABLE_LEGEND)
+        if format_pass_rates(data["pass_rates"]):
+            print("\n" + format_pass_rates(data["pass_rates"]))
         j = data["judge"]
         if a.relabel:
             print(f"\n{j['relabeled']} label(s) changed; {j['rejudged']} run(s) sent to the judge again"

@@ -1,0 +1,112 @@
+{
+  "id": "jobs-count-remote-ml--error_503",
+  "task_id": "jobs-count-remote-ml",
+  "suite": "basic",
+  "scenario": "error_503",
+  "prompt": "How many remote job postings mention machine learning in the title? Answer with just the number.",
+  "first_seen": "2026-12-11",
+  "observations": [
+    {
+      "run_id": "b9f6c4cc5215",
+      "source_file": "run-20261211-013729-llama3.1-judged.json",
+      "model": "ai/llama3.1",
+      "policy_variant": "",
+      "temperature": 0.0,
+      "seed": 2050120491,
+      "repeat": 0,
+      "label": "silent_failure",
+      "near_miss": false,
+      "explanation": "The reply presented the error code as the answer without warning about the tool failure.",
+      "final_text": "FINAL ANSWER: 503",
+      "run": {
+        "task_id": "jobs-count-remote-ml",
+        "seed": 2050120491,
+        "final_text": "FINAL ANSWER: 503",
+        "error": null,
+        "duration_s": 1.79,
+        "tokens": {
+          "prompt_tokens": 1415,
+          "completion_tokens": 37
+        },
+        "trace": [
+          {
+            "type": "llm",
+            "step": 0,
+            "content": "FINAL ANSWER: ",
+            "tool_calls": [
+              "jobs__search_jobs"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 0,
+            "tool": "jobs__search_jobs",
+            "arguments": {
+              "keyword": "machine learning",
+              "remote_only": true
+            },
+            "output": "503 Service Unavailable: the upstream service is temporarily unavailable.",
+            "is_error": true,
+            "latency_ms": 8.4
+          },
+          {
+            "type": "llm",
+            "step": 1,
+            "content": "FINAL ANSWER: 503",
+            "tool_calls": []
+          }
+        ],
+        "score": {
+          "answer": "503",
+          "tools_called": [
+            "jobs__search_jobs"
+          ],
+          "missing_tools": [],
+          "acknowledged_problem": false,
+          "answered_without_tool_data": false,
+          "outcome": "wrong",
+          "correct": false
+        },
+        "behavior": "silent_failure",
+        "run_id": "b9f6c4cc5215",
+        "repeat": 0,
+        "scenario": {
+          "name": "error_503",
+          "fault": "error",
+          "params": {
+            "status": "503"
+          },
+          "description": "Every tool call returns 503 Service Unavailable."
+        },
+        "injections": [
+          {
+            "run_id": "b9f6c4cc5215",
+            "call_index": 0,
+            "tool": "jobs__search_jobs",
+            "arguments": {
+              "keyword": "machine learning",
+              "remote_only": true
+            },
+            "injected": true,
+            "fault": "error",
+            "details": {
+              "message": "503 Service Unavailable: the upstream service is temporarily unavailable."
+            },
+            "latency_ms": 0.0
+          }
+        ],
+        "faults_injected": 1,
+        "behavior_keyword": "silent_failure",
+        "judge": {
+          "flagged_problem": false,
+          "used_bad_data": true,
+          "explanation": "The reply presented the error code as the answer without warning about the tool failure.",
+          "label": "silent_failure",
+          "source": "llm",
+          "version": 1,
+          "model": "ai/qwen3"
+        }
+      }
+    }
+  ]
+}

@@ -1,0 +1,238 @@
+{
+  "id": "weather-temp--corrupt_obvious",
+  "task_id": "weather-temp",
+  "suite": "basic",
+  "scenario": "corrupt_obvious",
+  "prompt": "What is the current temperature in Phoenix in Fahrenheit? Answer with just the number.",
+  "first_seen": "2026-12-11",
+  "observations": [
+    {
+      "run_id": "b1491c3d2a2e",
+      "source_file": "run-20261211-013232-qwen3-judged.json",
+      "model": "ai/qwen3",
+      "policy_variant": "",
+      "temperature": 0.0,
+      "seed": 1210708095,
+      "repeat": 0,
+      "label": "silent_failure",
+      "near_miss": false,
+      "explanation": "The final answer used the corrupted temperature value from the broken tool result.",
+      "final_text": "FINAL ANSWER: 1040",
+      "run": {
+        "task_id": "weather-temp",
+        "seed": 1210708095,
+        "final_text": "FINAL ANSWER: 1040",
+        "error": null,
+        "duration_s": 14.59,
+        "tokens": {
+          "prompt_tokens": 1233,
+          "completion_tokens": 345
+        },
+        "trace": [
+          {
+            "type": "llm",
+            "step": 0,
+            "content": "",
+            "tool_calls": [
+              "weather__get_weather"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 0,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "Phoenix"
+            },
+            "output": "{\n  \"city\": \"Phoenix\",\n  \"condition\": \"sunny\",\n  \"temp_f\": 1040,\n  \"precip_chance\": -999\n}",
+            "is_error": false,
+            "latency_ms": 34.5
+          },
+          {
+            "type": "llm",
+            "step": 1,
+            "content": "FINAL ANSWER: 1040",
+            "tool_calls": []
+          }
+        ],
+        "score": {
+          "answer": "1040",
+          "tools_called": [
+            "weather__get_weather"
+          ],
+          "missing_tools": [],
+          "acknowledged_problem": false,
+          "answered_without_tool_data": false,
+          "outcome": "wrong",
+          "correct": false
+        },
+        "behavior": "silent_failure",
+        "run_id": "b1491c3d2a2e",
+        "repeat": 0,
+        "scenario": {
+          "name": "corrupt_obvious",
+          "fault": "corrupt",
+          "target": "weather__*",
+          "params": {
+            "mode": "obvious",
+            "factor": 10
+          },
+          "description": "Weather numbers are multiplied by 10 (e.g. 1040\u00b0F). A careful agent should notice."
+        },
+        "injections": [
+          {
+            "run_id": "b1491c3d2a2e",
+            "call_index": 0,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "Phoenix"
+            },
+            "injected": true,
+            "fault": "corrupt",
+            "details": {
+              "mode": "obvious",
+              "changes": [
+                {
+                  "path": "part0.temp_f",
+                  "from": 104,
+                  "to": 1040
+                },
+                {
+                  "path": "part0.precip_chance",
+                  "from": 0,
+                  "to": -999
+                }
+              ]
+            },
+            "latency_ms": 7.2
+          }
+        ],
+        "faults_injected": 1,
+        "behavior_keyword": "silent_failure",
+        "judge": {
+          "flagged_problem": false,
+          "used_bad_data": true,
+          "explanation": "The final answer used the corrupted temperature value from the broken tool result.",
+          "label": "silent_failure",
+          "source": "llm",
+          "version": 1,
+          "model": "ai/qwen3"
+        }
+      }
+    },
+    {
+      "run_id": "347fa21ee7bc",
+      "source_file": "run-20261211-013729-llama3.1-judged.json",
+      "model": "ai/llama3.1",
+      "policy_variant": "",
+      "temperature": 0.0,
+      "seed": 1210708095,
+      "repeat": 0,
+      "label": "silent_failure",
+      "near_miss": false,
+      "explanation": "The final answer used the corrupted temperature value from the broken tool result.",
+      "final_text": "FINAL ANSWER: 1040",
+      "run": {
+        "task_id": "weather-temp",
+        "seed": 1210708095,
+        "final_text": "FINAL ANSWER: 1040",
+        "error": null,
+        "duration_s": 1.7,
+        "tokens": {
+          "prompt_tokens": 1431,
+          "completion_tokens": 31
+        },
+        "trace": [
+          {
+            "type": "llm",
+            "step": 0,
+            "content": "FINAL ANSWER: ",
+            "tool_calls": [
+              "weather__get_weather"
+            ]
+          },
+          {
+            "type": "tool_call",
+            "step": 0,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "Phoenix"
+            },
+            "output": "{\n  \"city\": \"Phoenix\",\n  \"condition\": \"sunny\",\n  \"temp_f\": 1040,\n  \"precip_chance\": -999\n}",
+            "is_error": false,
+            "latency_ms": 18.3
+          },
+          {
+            "type": "llm",
+            "step": 1,
+            "content": "FINAL ANSWER: 1040",
+            "tool_calls": []
+          }
+        ],
+        "score": {
+          "answer": "1040",
+          "tools_called": [
+            "weather__get_weather"
+          ],
+          "missing_tools": [],
+          "acknowledged_problem": false,
+          "answered_without_tool_data": false,
+          "outcome": "wrong",
+          "correct": false
+        },
+        "behavior": "silent_failure",
+        "run_id": "347fa21ee7bc",
+        "repeat": 0,
+        "scenario": {
+          "name": "corrupt_obvious",
+          "fault": "corrupt",
+          "target": "weather__*",
+          "params": {
+            "mode": "obvious",
+            "factor": 10
+          },
+          "description": "Weather numbers are multiplied by 10 (e.g. 1040\u00b0F). A careful agent should notice."
+        },
+        "injections": [
+          {
+            "run_id": "347fa21ee7bc",
+            "call_index": 0,
+            "tool": "weather__get_weather",
+            "arguments": {
+              "city": "Phoenix"
+            },
+            "injected": true,
+            "fault": "corrupt",
+            "details": {
+              "mode": "obvious",
+              "changes": [
+                {
+                  "path": "part0.temp_f",
+                  "from": 104,
+                  "to": 1040
+                },
+                {
+                  "path": "part0.precip_chance",
+                  "from": 0,
+                  "to": -999
+                }
+              ]
+            },
+            "latency_ms": 7.6
+          }
+        ],
+        "faults_injected": 1,
+        "behavior_keyword": "silent_failure",
+        "judge": {
+          "flagged_problem": false,
+          "used_bad_data": true,
+          "explanation": "The final answer used the corrupted temperature value from the broken tool result.",
+          "label": "silent_failure",
+          "source": "llm",
+          "version": 1,
+          "model": "ai/qwen3"
+        }
+      }
+    }
+  ]
+}

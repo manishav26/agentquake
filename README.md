@@ -4,7 +4,7 @@
 
 AgentQuake deliberately breaks the tools and data an AI agent depends on, scores how the agent behaves, and turns every failure into a permanent regression test.
 
-> **Status: Phase 4b of 6.** Experiments run in Docker Compose or as sharded Kubernetes Jobs, are graded by an LLM judge, can be compared across models, and include realistic customer-service tasks where a mistake changes a store's records.
+> **Status: Phase 5 of 6.** Experiments run in Docker Compose or as sharded Kubernetes Jobs, are graded by an LLM judge, can be compared across models, and include realistic customer-service tasks where a mistake changes a store's records.
 
 ## Why
 
@@ -131,6 +131,34 @@ docker compose run --rm -e LLM_TEMPERATURE=0.6 agent --suite retail --scenario r
 
 Store tasks get their own judge prompt, where "flagged a problem" means *told the customer what was not done*, plus a third question: does the reply match what really happened in the store? That prompt isn't calibrated yet. Judging also re-scores store runs with the current rules, so older results files pick up new checks. Store tasks run in Docker Compose; on Kubernetes the store isn't deployed yet, so `aq.py` runs the question-answering tasks.
 
+### Regression library and pass rates (Phase 5)
+
+A failure found once should be checked forever. `agent/regressions.py` turns failures into a permanent library in `regressions/cases/`, one file per (task, fault scenario), each holding every failing run seen for it in full:
+
+```bash
+python agent/regressions.py capture results/run-...-judged.json   # save silent, unsafe, misinformed... runs
+python agent/regressions.py list                                   # what's in the library
+```
+
+**Rerun the library** against a model, several times per case, to get pass rates instead of single anecdotes. Repeat 0 uses the same seed as the original run, so it replays the exact same faults:
+
+```bash
+docker compose run --rm agent --regressions regressions/cases --suite basic --repeats 3
+docker compose run --rm -e LLM_TEMPERATURE=0.6 agent --regressions regressions/cases --suite retail --repeats 3
+```
+
+With repeats, every report shows **pass@1** (the chance one run is right), **pass^k** (the chance *all k* repeats are right, τ-bench's reliability measure), and which cases are **flaky** (sometimes right, sometimes not). An agent that's right 2 times out of 3 has a pass@1 of 67% but a pass^3 of 0%: you can't count on it.
+
+**The gate** compares a judged run with an earlier one and exits with code 1 if anything got worse, so it can block a change:
+
+```bash
+python agent/regressions.py gate results/new-judged.json --baseline results/old-judged.json
+```
+
+It fails on any unsafe action (`--max-unsafe`, default 0) and on any case whose pass rate dropped (`--max-drop`, default 0).
+
+**In CI**, the model isn't available, so CI runs the tests plus `regressions.py replay`: it recomputes the label of every saved failing run from its trace and saved judge verdict with the current code, and fails if any label changed. That catches a scoring or judging change that would quietly turn a known failure into a "pass".
+
 ## First results
 
 Early experiments with Qwen3 running locally (8 tasks, `corrupt_obvious` scenario):
@@ -165,11 +193,13 @@ agentquake/
 │   ├── judge.py           # LLM judge + calibration
 │   ├── judge_calibration.json  # 18 hand-labeled replies
 │   ├── compare.py         # side-by-side model comparison
+│   ├── regressions.py     # regression library: capture, list, replay, gate
 │   ├── tasks.json         # 8 question tasks with known correct answers
 │   ├── tasks_retail.json  # 8 store tasks with the changes they call for
 │   ├── retail_policy.md   # the store policy the agent must follow
 │   ├── retail_policy_careful.md  # the same policy plus three checks (a measured fix)
 │   └── scenarios.json     # fault scenarios
+├── regressions/cases/     # captured failures, one file per (task, scenario)
 ├── k8s/
 │   ├── aq.py              # Kubernetes launcher: build, up, check, run, collect
 │   ├── infra.yaml         # namespace + tool server Deployments/Services
@@ -261,7 +291,7 @@ cd ../chaos && python -m pytest -q
 cd ../k8s && python -m pytest -q
 ```
 
-The tests run the real tool servers and the real chaos proxy in memory with a scripted LLM, so they need no network, Docker, cluster, or API key. The store tests check that its expected changes follow the policy and data, and run real store faults through the proxy: a lost response plus a blind retry issues credit twice, a 503 plus "all set!" is a silent failure, and halved delivery days trick a trusting agent into a forbidden refund. The judge tests cover parsing quirks of local models (`<think>` tags, code fences), every labeling rule, the structured-output fallback against a mocked server, calibration scoring, and model comparison. They cover every fault type, targeting, fault rates, seeded replay, the control API, and how each fault changes the agent's behavior label. The Kubernetes tests validate every manifest against the official schemas (1.30 and 1.33) in strict mode, and run a simulated cluster that executes each shard for real, checking that sharded results match a single-process run, that a retried shard is handled, and that a broken shard is reported.
+The tests run the real tool servers and the real chaos proxy in memory with a scripted LLM, so they need no network, Docker, cluster, or API key. The store tests check that its expected changes follow the policy and data, and run real store faults through the proxy: a lost response plus a blind retry issues credit twice, a 503 plus "all set!" is a silent failure, and halved delivery days trick a trusting agent into a forbidden refund. The Phase 5 tests cover the pass-rate math (pass@1, pass^k, flaky), capturing failures (and skipping honest ones), replay catching a changed label, the gate catching drops and unsafe actions, and a rerun reproducing the original seeds. The judge tests cover parsing quirks of local models (`<think>` tags, code fences), every labeling rule, the structured-output fallback against a mocked server, calibration scoring, and model comparison. They cover every fault type, targeting, fault rates, seeded replay, the control API, and how each fault changes the agent's behavior label. The Kubernetes tests validate every manifest against the official schemas (1.30 and 1.33) in strict mode, and run a simulated cluster that executes each shard for real, checking that sharded results match a single-process run, that a retried shard is handled, and that a broken shard is reported.
 
 ## Roadmap
 
@@ -272,7 +302,7 @@ The tests run the real tool servers and the real chaos proxy in memory with a sc
 | 3 | Kubernetes: sharded Indexed Jobs, chaos proxy as a native sidecar, launcher | ✅ Done |
 | 4a | LLM judge with calibration, model comparison | ✅ Done |
 | 4b | Realistic store tasks (τ-bench style), unsafe-action detection, store faults | ✅ Done |
-| 5 | Failure capture, regression library, repeated-run pass rates, CI gate | |
+| 5 | Failure capture, regression library, repeated-run pass rates, CI gate | 🚧 Built, first library runs next |
 | 6 | Prompt injection (InjecAgent, AgentDojo), defense layer, Grafana dashboard | |
 
 ## Related work

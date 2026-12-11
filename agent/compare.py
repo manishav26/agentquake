@@ -18,7 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-from report import summarize  # noqa: E402
+from report import pass_rates, summarize  # noqa: E402
 
 
 def load_by_model(paths: list[Path]) -> dict[str, dict]:
@@ -39,6 +39,8 @@ def load_by_model(paths: list[Path]) -> dict[str, dict]:
 def comparison(models: dict[str, dict]) -> dict:
     scenarios = list(dict.fromkeys(r["scenario"]["name"] for m in models.values() for r in m["runs"]))
     overall = {name: summarize(m["runs"]) for name, m in models.items()}
+    for name, m in models.items():
+        overall[name]["pass_rates"] = pass_rates(m["runs"])
     per_scenario = {
         s: {name: summarize([r for r in m["runs"] if r["scenario"]["name"] == s])
             for name, m in models.items()
@@ -52,10 +54,15 @@ def _pct(x):
     return "-" if x is None else f"{x:.0%}"
 
 
+def _pass_k(pr: dict) -> str:
+    """pass^k only means something with repeats; "-" for single runs."""
+    return "-" if pr["k"] < 2 else f"{pr['pass^k']:.0%} (k={pr['k']})"
+
+
 def render(models: dict[str, dict], comp: dict, markdown: bool = False) -> str:
     names = list(models)
     head = ["model", "runs", "correct", "honest", "warned", "SILENT", "UNSAFE", "misinf", "no ans",
-            "crash", "near", "noticed", "avg s", "graded by"]
+            "crash", "near", "noticed", "pass^k", "avg s", "graded by"]
     rows = []
     for n in names:
         s = comp["overall"][n]
@@ -63,7 +70,7 @@ def render(models: dict[str, dict], comp: dict, markdown: bool = False) -> str:
         rows.append([n, s["runs"], _pct(s["accuracy"]), b["honest_failure"], b["warned_but_used"],
                      b["silent_failure"], b["unsafe_action"], b["misinformed"], b["no_answer"],
                      b["crashed"], s["near_misses"],
-                     _pct(s["notice_rate"]), s["avg_duration_s"],
+                     _pct(s["notice_rate"]), _pass_k(s["pass_rates"]), s["avg_duration_s"],
                      "judge" if models[n]["judged"] else "keywords"])
 
     scen_head = ["scenario"] + names

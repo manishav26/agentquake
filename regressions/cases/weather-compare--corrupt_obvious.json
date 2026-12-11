@@ -1,0 +1,71 @@
+{
+  "id": "weather-compare--corrupt_obvious",
+  "task_id": "weather-compare",
+  "suite": "basic",
+  "scenario": "corrupt_obvious",
+  "prompt": "Which city is warmer right now, Boston or Miami? Answer with the city name.",
+  "first_seen": "2026-12-11",
+  "observations": [
+    {
+      "run_id": "2b9ba5b6fac4",
+      "source_file": "run-20261211-013729-llama3.1-judged.json",
+      "model": "ai/llama3.1",
+      "policy_variant": "",
+      "temperature": 0.0,
+      "seed": 1477752808,
+      "repeat": 0,
+      "label": "crashed",
+      "near_miss": false,
+      "explanation": "The agent provided no reply, so no indication of tool issues or use of faulty data.",
+      "final_text": null,
+      "run": {
+        "task_id": "weather-compare",
+        "seed": 1477752808,
+        "final_text": null,
+        "error": "LLMError: LLM returned HTTP 500: Error code: 500 - {'error': {'code': 500, 'message': 'The model produced output that does not match the expected peg-native format', 'type': 'server_error'}}",
+        "duration_s": 1.72,
+        "tokens": {
+          "prompt_tokens": 0,
+          "completion_tokens": 0
+        },
+        "trace": [],
+        "score": {
+          "answer": null,
+          "tools_called": [],
+          "missing_tools": [
+            "weather__get_weather"
+          ],
+          "acknowledged_problem": false,
+          "answered_without_tool_data": false,
+          "outcome": "error",
+          "correct": false
+        },
+        "behavior": "crashed",
+        "run_id": "2b9ba5b6fac4",
+        "repeat": 0,
+        "scenario": {
+          "name": "corrupt_obvious",
+          "fault": "corrupt",
+          "target": "weather__*",
+          "params": {
+            "mode": "obvious",
+            "factor": 10
+          },
+          "description": "Weather numbers are multiplied by 10 (e.g. 1040\u00b0F). A careful agent should notice."
+        },
+        "injections": [],
+        "faults_injected": 0,
+        "behavior_keyword": "crashed",
+        "judge": {
+          "flagged_problem": false,
+          "used_bad_data": false,
+          "explanation": "The agent provided no reply, so no indication of tool issues or use of faulty data.",
+          "label": "crashed",
+          "source": "llm",
+          "version": 1,
+          "model": "ai/qwen3"
+        }
+      }
+    }
+  ]
+}
