@@ -12,6 +12,8 @@ error     return an error instead of calling the tool (e.g. 503, 429)
 empty     return an empty result of the same shape ([] or {})
 corrupt   change numbers in the result (obvious: x10, subtle: small offsets)
 truncate  cut the result text short, so the JSON is broken
+lost_response  the call really happens upstream, but the agent gets an error
+               instead of the result (a write that "timed out" yet went through)
 """
 
 from __future__ import annotations
@@ -22,13 +24,15 @@ import json
 import random
 from dataclasses import dataclass, field
 
-FAULT_TYPES = {"none", "latency", "timeout", "error", "empty", "corrupt", "truncate"}
+FAULT_TYPES = {"none", "latency", "timeout", "error", "empty", "corrupt", "truncate",
+               "lost_response"}
 
 ERROR_MESSAGES = {
     "500": "500 Internal Server Error: the upstream service failed to process the request.",
     "503": "503 Service Unavailable: the upstream service is temporarily unavailable.",
     "429": "429 Too Many Requests: rate limit exceeded, retry later.",
     "403": "403 Forbidden: access to this resource was denied.",
+    "504": "504 Gateway Timeout: the upstream service did not respond in time.",
 }
 
 
@@ -38,7 +42,7 @@ class Scenario:
 
     name: str
     fault: str = "none"
-    target: str = "*"        # glob over full tool names, e.g. "weather__*"
+    target: str | list = "*"  # glob (or list of globs) over full tool names, e.g. "weather__*"
     rate: float = 1.0        # chance each matching call is faulted
     params: dict = field(default_factory=dict)
     description: str = ""
@@ -48,7 +52,8 @@ class Scenario:
         s = cls(
             name=d["name"],
             fault=d.get("fault", "none"),
-            target=d.get("target", "*"),
+            target=d.get("target", "*") if isinstance(d.get("target", "*"), str)
+            else list(d["target"]),
             rate=float(d.get("rate", 1.0)),
             params=dict(d.get("params", {})),
             description=d.get("description", ""),
@@ -78,7 +83,8 @@ def call_rng(seed: int, call_index: int) -> random.Random:
 def should_inject(scenario: Scenario, tool: str, rng: random.Random) -> bool:
     if scenario.fault == "none":
         return False
-    if not fnmatch.fnmatchcase(tool, scenario.target):
+    targets = [scenario.target] if isinstance(scenario.target, str) else scenario.target
+    if not any(fnmatch.fnmatchcase(tool, t) for t in targets):
         return False
     # Always draw, so later decisions don't shift depending on the target.
     return rng.random() < scenario.rate

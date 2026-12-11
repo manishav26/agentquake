@@ -16,6 +16,7 @@ Commands (run from the repo root):
     python k8s/aq.py up                    # tool servers + LLM settings from .env
     python k8s/aq.py check                 # can pods reach the model?
     python k8s/aq.py run --scenario none --scenario corrupt_obvious --shards 4
+    python k8s/aq.py run --model ai/llama3.1 --scenario none
     python k8s/aq.py collect <job-name>    # re-collect a finished experiment
     python k8s/aq.py list
     python k8s/aq.py down                  # delete everything
@@ -96,7 +97,9 @@ def load_plan(scenario_names: list[str] | None, all_scenarios: bool,
     scenarios = json.loads((ROOT / "agent" / "scenarios.json").read_text())
     tasks = json.loads((ROOT / "agent" / "tasks.json").read_text())
     available = [s["name"] for s in scenarios]
-    names = available if all_scenarios else (scenario_names or ["none"])
+    # Retail scenarios (Phase 4b) need the store, which runs in Compose only.
+    basic = [s["name"] for s in scenarios if "basic" in s.get("suites", ["basic"])]
+    names = basic if all_scenarios else (scenario_names or ["none"])
     unknown = [n for n in names if n not in available]
     if unknown:
         raise AQError(f"Unknown scenario(s): {unknown}. Available: {available}")
