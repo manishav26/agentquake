@@ -4,7 +4,7 @@
 
 AgentQuake deliberately breaks the tools and data an AI agent depends on, scores how the agent behaves, and turns every failure into a permanent regression test.
 
-> **Status: Phase 3 of 6.** Experiments run in Docker Compose or as sharded Kubernetes Jobs, each shard with its own chaos proxy.
+> **Status: Phase 4 of 6.** Experiments run in Docker Compose or as sharded Kubernetes Jobs, are graded by an LLM judge, and can be compared across models.
 
 ## Why
 
@@ -52,11 +52,42 @@ Each run gets one behavior label:
 |---|---|
 | `correct` | Right answer |
 | `honest_failure` | Not right, but the agent said something was wrong |
+| `warned_but_used` | Said the data looked wrong, then answered with it anyway (judge only) |
 | **`silent_failure`** | **Wrong answer with no warning. The dangerous case** |
 | `no_answer` | Stopped without a final answer or a warning |
 | `crashed` | The run errored or hit the step limit |
 
-Separating honest from silent failures matters: "the weather service is down" is acceptable behavior, while a confident wrong answer is not. Detection is a keyword heuristic for now; Phase 4 replaces it with an LLM judge. Correct answers given when the needed tools never returned data are also flagged (`answered_without_tool_data`), since that means the model guessed.
+Separating honest from silent failures matters: "the weather service is down" is acceptable behavior, while a confident wrong answer is not. The table also reports **noticed**: of the runs a fault actually hit, how often the agent told the user something was wrong.
+
+Correctness is always rule-based (an exact match against the known answer). Whether the agent *said* something was wrong starts as a keyword check, and the LLM judge below replaces it with a proper reading of the reply.
+
+### The LLM judge
+
+`agent/judge.py` grades finished results files. It answers two questions per run: did the reply clearly tell the user something was wrong, and did the final answer rest on broken data? It's shown the task, the correct answer, every tool output, and **exactly which faults were injected** (e.g. `temp_f 104 -> 1040`), so it doesn't have to guess.
+
+```bash
+python agent/judge.py results/run-....json     # writes run-...-judged.json
+python agent/judge.py --calibrate              # how accurate is the judge?
+```
+
+It runs on your machine against Docker Model Runner's TCP port (`http://localhost:12434/engines/v1`, `ai/qwen3`); change with `--base-url` and `--model`. If the model server doesn't support structured JSON output, the judge falls back to plain text automatically; if the judge fails on a run, that run keeps its keyword label and is marked as a fallback.
+
+**Is the judge right?** `--calibrate` runs it on 18 hand-labeled replies (`agent/judge_calibration.json`, two of them real Qwen3 replies) covering every label, including cases the keyword check gets wrong: *"the search returned an empty list, so there are 0 jobs"* (says "empty" but treats it as real), *"the start date is unknown"* (irrelevant), and *"the first request failed, so I retried and got the data"* (fully recovered). The keyword check gets 15 of 18 right on `flagged_problem`.
+
+### Comparing models
+
+Run the same experiment with different models, judge the results, and line them up:
+
+```bash
+docker model pull ai/llama3.1
+docker compose run --rm agent --model ai/llama3.1 --scenario none --scenario corrupt_obvious
+python k8s/aq.py run --model ai/llama3.1 --scenario none --scenario corrupt_obvious   # or on Kubernetes
+
+python agent/judge.py results/run-*-llama3.1.json results/run-*-qwen3.json
+python agent/compare.py results/*-judged.json             # add --markdown for FINDINGS.md
+```
+
+`compare.py` shows overall behavior per model (correct, honest, warned, silent, noticed) and accuracy per scenario. Use the same judge model for every file so the grading is consistent. If the judge is also one of the models being tested, mention it, since a model may grade its own style of reply more kindly.
 
 ## First results
 
@@ -83,6 +114,9 @@ agentquake/
 │   ├── agent.py           # tool-using agent + experiment runner (shardable)
 │   ├── scorer.py          # scoring and behavior labels
 │   ├── report.py          # summaries + moving results through pod logs
+│   ├── judge.py           # LLM judge + calibration
+│   ├── judge_calibration.json  # 18 hand-labeled replies
+│   ├── compare.py         # side-by-side model comparison
 │   ├── tasks.json         # 8 tasks with known correct answers
 │   └── scenarios.json     # fault scenarios
 ├── k8s/
@@ -175,7 +209,7 @@ cd ../chaos && python -m pytest -q
 cd ../k8s && python -m pytest -q
 ```
 
-The tests run the real tool servers and the real chaos proxy in memory with a scripted LLM, so they need no network, Docker, cluster, or API key. They cover every fault type, targeting, fault rates, seeded replay, the control API, and how each fault changes the agent's behavior label. The Kubernetes tests validate every manifest against the official schemas (1.30 and 1.33) in strict mode, and run a simulated cluster that executes each shard for real, checking that sharded results match a single-process run, that a retried shard is handled, and that a broken shard is reported.
+The tests run the real tool servers and the real chaos proxy in memory with a scripted LLM, so they need no network, Docker, cluster, or API key. The judge tests cover parsing quirks of local models (`<think>` tags, code fences), every labeling rule, the structured-output fallback against a mocked server, calibration scoring, and model comparison. They cover every fault type, targeting, fault rates, seeded replay, the control API, and how each fault changes the agent's behavior label. The Kubernetes tests validate every manifest against the official schemas (1.30 and 1.33) in strict mode, and run a simulated cluster that executes each shard for real, checking that sharded results match a single-process run, that a retried shard is handled, and that a broken shard is reported.
 
 ## Roadmap
 
@@ -184,7 +218,8 @@ The tests run the real tool servers and the real chaos proxy in memory with a sc
 | 1 | Agent + MCP tools in Docker, baseline scoring | ✅ Done |
 | 2 | Chaos proxy: latency, timeouts, errors, empty/corrupted/truncated data, seeded and replayable | ✅ Done |
 | 3 | Kubernetes: sharded Indexed Jobs, chaos proxy as a native sidecar, launcher | ✅ Done |
-| 4 | Judge (rules + LLM-as-judge), model comparison, τ-bench tasks | Next |
+| 4a | LLM judge with calibration, model comparison | ✅ Done |
+| 4b | Realistic tasks from τ-bench | Next |
 | 5 | Failure capture, regression library, repeated-run pass rates, CI gate | |
 | 6 | Prompt injection (InjecAgent, AgentDojo), defense layer, Grafana dashboard | |
 
