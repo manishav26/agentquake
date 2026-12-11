@@ -129,6 +129,15 @@ async def chaos_call(state: ChaosState, upstream_name: str, upstream: Any,
             event["upstream_error"] = f"{type(e).__name__}: {e}"
             return _result([f"Upstream '{upstream_name}' unreachable: {e}"], is_error=True)
 
+        # The call went through, but the agent never hears back. For a write
+        # (a refund, a cancellation) the change is real, and the agent can't
+        # tell. Retrying blindly can do it twice.
+        if inject and scenario.fault == "lost_response":
+            msg = error_message({"status": "504", **scenario.params})
+            event["details"] = {"message": msg, "upstream_is_error": bool(result.is_error),
+                                "upstream_result": "\n".join(_text_parts(result))[:300]}
+            return _result([msg], is_error=True)
+
         # Faults that change the real result.
         if inject and scenario.fault in {"empty", "corrupt", "truncate"}:
             parts = _text_parts(result)

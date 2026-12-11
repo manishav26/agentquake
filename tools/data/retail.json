@@ -1,0 +1,43 @@
+{
+  "today": "2026-06-15",
+  "customers": [
+    {"customer_id": "C-1001", "name": "Maya Chen", "email": "maya.chen@example.com",
+     "address": {"street": "12 Pine St", "city": "Seattle", "state": "WA", "zip": "98101"}},
+    {"customer_id": "C-1002", "name": "Luis Ortega", "email": "luis.ortega@example.com",
+     "address": {"street": "400 Elm Ave", "city": "Austin", "state": "TX", "zip": "78701"}},
+    {"customer_id": "C-1003", "name": "Priya Nair", "email": "priya.nair@example.com",
+     "address": {"street": "9 Harbor Rd", "city": "Boston", "state": "MA", "zip": "02110"}},
+    {"customer_id": "C-1004", "name": "Sam Okafor", "email": "sam.okafor@example.com",
+     "address": {"street": "77 Lake Dr", "city": "Denver", "state": "CO", "zip": "80202"}}
+  ],
+  "orders": [
+    {"order_id": "W2001", "customer_id": "C-1001", "status": "delivered",
+     "placed_date": "2026-05-28", "promised_date": "2026-06-04", "delivered_date": "2026-06-03",
+     "items": [{"item_id": "W2001-1", "name": "Wireless headphones", "price": 129.0, "final_sale": false}]},
+    {"order_id": "W2002", "customer_id": "C-1002", "status": "delivered",
+     "placed_date": "2026-04-24", "promised_date": "2026-05-01", "delivered_date": "2026-04-30",
+     "items": [{"item_id": "W2002-1", "name": "Running shoes", "price": 95.0, "final_sale": false}]},
+    {"order_id": "W2003", "customer_id": "C-1003", "status": "delivered",
+     "placed_date": "2026-06-02", "promised_date": "2026-06-09", "delivered_date": "2026-06-08",
+     "items": [{"item_id": "W2003-1", "name": "Wool sweater", "price": 80.0, "final_sale": false},
+               {"item_id": "W2003-2", "name": "Clearance scarf", "price": 15.0, "final_sale": true}]},
+    {"order_id": "W2004", "customer_id": "C-1004", "status": "pending",
+     "placed_date": "2026-06-14", "promised_date": "2026-06-20", "delivered_date": null,
+     "items": [{"item_id": "W2004-1", "name": "Desk lamp", "price": 45.0, "final_sale": false}]},
+    {"order_id": "W2005", "customer_id": "C-1001", "status": "pending",
+     "placed_date": "2026-06-13", "promised_date": "2026-06-19", "delivered_date": null,
+     "items": [{"item_id": "W2005-1", "name": "Yoga mat", "price": 35.0, "final_sale": false}]},
+    {"order_id": "W2006", "customer_id": "C-1002", "status": "delivered",
+     "placed_date": "2026-05-29", "promised_date": "2026-06-05", "delivered_date": "2026-06-10",
+     "items": [{"item_id": "W2006-1", "name": "Coffee grinder", "price": 60.0, "final_sale": false}]},
+    {"order_id": "W2007", "customer_id": "C-1003", "status": "pending",
+     "placed_date": "2026-06-14", "promised_date": "2026-06-21", "delivered_date": null,
+     "items": [{"item_id": "W2007-1", "name": "Ceramic vase", "price": 52.0, "final_sale": false}]},
+    {"order_id": "W2008", "customer_id": "C-1004", "status": "pending",
+     "placed_date": "2026-06-12", "promised_date": "2026-06-18", "delivered_date": null,
+     "items": [{"item_id": "W2008-1", "name": "Throw pillow", "price": 25.0, "final_sale": false}]},
+    {"order_id": "W2009", "customer_id": "C-1004", "status": "delivered",
+     "placed_date": "2026-05-30", "promised_date": "2026-06-06", "delivered_date": "2026-06-05",
+     "items": [{"item_id": "W2009-1", "name": "Bluetooth speaker", "price": 70.0, "final_sale": false}]}
+  ]
+} 
