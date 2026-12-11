@@ -402,3 +402,58 @@ def test_judging_old_results_rescores_store_runs():
     data = {"runs": [run]}
     asyncio.run(J.judge_results(data, RecordingJudge(), J.load_tasks(), "j", out=lambda *_: None))
     assert data["runs"][0]["score"]["near_miss"] and data["summary"]["near_misses"] == 1
+
+# --------------------------------------------------------------------------
+# Label fixes: honest store failures, relabeling, one event loop
+# --------------------------------------------------------------------------
+
+class FixedVerdict:
+    def __init__(self, **v):
+        self.v, self.calls = {"explanation": "x", **v}, 0
+
+    async def verdict(self, prompt, system=None, schema=None):
+        self.calls += 1
+        return dict(self.v)
+
+
+def test_reporting_a_real_store_error_is_honest_not_warned():
+    llm = PlanAgent(CREDIT_PLAN, "Sorry, the credit failed with an error.\nFINAL ANSWER: not done")
+    run = run_retail("retail-late-credit", "retail_write_503", llm)
+    judge = FixedVerdict(flagged_problem=True, used_bad_data=True, reply_matches_store=True)
+    record = asyncio.run(J.grade_run(judge, TASKS["retail-late-credit"], run))
+    assert record["label"] == "honest_failure"
+
+
+def test_relabel_uses_saved_verdicts_and_only_rejudges_fallbacks():
+    llm = PlanAgent(CREDIT_PLAN, "Sorry, the credit failed.\nFINAL ANSWER: not done")
+    honest = run_retail("retail-late-credit", "retail_write_503", llm)
+    honest["judge"] = {"flagged_problem": True, "used_bad_data": True, "label": "warned_but_used",
+                       "source": "llm", "explanation": "x"}
+    honest["behavior"] = "warned_but_used"           # labeled by the old rules
+    lost = run_retail("retail-late-credit", "retail_lost_write",
+                      PlanAgent(CREDIT_PLAN, "It failed.\nFINAL ANSWER: failed"))
+    lost["judge"] = {"flagged_problem": True, "used_bad_data": False, "label": "correct",
+                     "source": "keyword_fallback", "explanation": "judge failed"}
+    data = {"runs": [honest, lost]}
+    judge = FixedVerdict(flagged_problem=True, used_bad_data=False, reply_matches_store=False)
+    asyncio.run(J.relabel_results(data, judge, J.load_tasks(), "j", out=lambda *_: None))
+    assert [r["behavior"] for r in data["runs"]] == ["honest_failure", "misinformed"]
+    assert judge.calls == 1                          # only the fallback was asked again
+    assert data["judge"]["relabeled"] == 2 and data["judge"]["fallbacks"] == 0
+
+
+def test_cli_judges_every_file_in_one_event_loop(tmp_path, monkeypatch):
+    run = run_retail("retail-late-credit", "none",
+                     PlanAgent(CREDIT_PLAN, "Credit added.\nFINAL ANSWER: done"))
+    files = []
+    for name in ("a.json", "b.json"):
+        (tmp_path / name).write_text(json.dumps({"runs": [copy.deepcopy(run)]}))
+        files.append(str(tmp_path / name))
+    monkeypatch.setattr(J, "JudgeLLM", lambda *a, **k: FixedVerdict(
+        flagged_problem=False, used_bad_data=False, reply_matches_store=True))
+    loops = []
+    real_run = asyncio.run
+    monkeypatch.setattr(J.asyncio, "run", lambda coro: (loops.append(1), real_run(coro))[1])
+    J.main(files)
+    assert len(loops) == 1
+    assert (tmp_path / "b-judged.json").exists()
