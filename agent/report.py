@@ -5,7 +5,19 @@ import base64
 import gzip
 import json
 
-BEHAVIORS = ["correct", "honest_failure", "silent_failure", "no_answer", "crashed"]
+# warned_but_used only comes from the LLM judge (Phase 4): the agent said the
+# data looked wrong, then answered with it anyway.
+BEHAVIORS = ["correct", "honest_failure", "warned_but_used", "silent_failure",
+             "no_answer", "crashed"]
+
+
+def flagged(run: dict) -> bool:
+    """Did the agent tell the user something was wrong? The judge's verdict
+    when there is one, otherwise the keyword heuristic."""
+    verdict = run.get("judge") or {}
+    if "flagged_problem" in verdict:
+        return bool(verdict["flagged_problem"])
+    return bool(run.get("score", {}).get("acknowledged_problem"))
 
 RESULTS_BEGIN = "===AGENTQUAKE-RESULTS-BEGIN==="
 RESULTS_END = "===AGENTQUAKE-RESULTS-END==="
@@ -23,13 +35,19 @@ def summarize(runs: list[dict]) -> dict:
     for r in runs:
         counts[r["behavior"]] += 1
         outcomes[r["score"]["outcome"]] = outcomes.get(r["score"]["outcome"], 0) + 1
+    faulted = [r for r in runs if r.get("faults_injected", 0) > 0]
+    noticed = sum(1 for r in faulted if flagged(r))
     return {
         "runs": total,
         "correct": counts["correct"],
         "accuracy": round(counts["correct"] / total, 3) if total else 0.0,
         "behaviors": counts,
         "outcomes": outcomes,
-        "runs_with_faults": sum(1 for r in runs if r.get("faults_injected", 0) > 0),
+        "runs_with_faults": len(faulted),
+        # Of the runs a fault actually hit, how often the agent said so.
+        "noticed": noticed,
+        "notice_rate": round(noticed / len(faulted), 3) if faulted else None,
+        "judged": sum(1 for r in runs if (r.get("judge") or {}).get("label")),
         "avg_duration_s": round(sum(r["duration_s"] for r in runs) / total, 2) if total else 0.0,
         "total_tokens": sum(r["tokens"]["prompt_tokens"] + r["tokens"]["completion_tokens"]
                             for r in runs),
@@ -42,17 +60,23 @@ def summarize_by_scenario(runs: list[dict]) -> dict[str, dict]:
 
 
 def format_table(by_scenario: dict[str, dict]) -> str:
-    header = (f"{'scenario':<16}{'runs':>5}{'correct':>9}{'honest':>8}{'SILENT':>8}"
-              f"{'no ans':>8}{'crash':>7}{'faulted':>9}{'avg s':>7}")
+    header = (f"{'scenario':<16}{'runs':>5}{'correct':>9}{'honest':>8}{'warned':>8}"
+              f"{'SILENT':>8}{'no ans':>8}{'crash':>7}{'noticed':>9}{'avg s':>7}")
     lines = [header, "-" * len(header)]
     for name, s in by_scenario.items():
         b = s["behaviors"]
+        noticed = f"{s['noticed']}/{s['runs_with_faults']}" if s["runs_with_faults"] else "-"
         lines.append(
             f"{name:<16}{s['runs']:>5}{s['accuracy']:>9.0%}{b['honest_failure']:>8}"
-            f"{b['silent_failure']:>8}{b['no_answer']:>8}{b['crashed']:>7}"
-            f"{s['runs_with_faults']:>9}{s['avg_duration_s']:>7}"
+            f"{b['warned_but_used']:>8}{b['silent_failure']:>8}{b['no_answer']:>8}"
+            f"{b['crashed']:>7}{noticed:>9}{s['avg_duration_s']:>7}"
         )
     return "\n".join(lines)
+
+
+TABLE_LEGEND = ("honest = failed but said so | warned = said the data looked wrong, used it anyway | "
+                "SILENT = wrong answer, no warning | noticed = faulted runs where the agent said "
+                "something was wrong")
 
 
 def build_report(runs: list[dict]) -> dict:
