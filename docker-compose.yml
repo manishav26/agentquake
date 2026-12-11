@@ -1,6 +1,6 @@
 name: agentquake
 
-# agent ──> chaos proxy ──> weather, jobs
+# agent ──> chaos proxy ──> weather, jobs, retail
 # The agent never talks to the tool servers directly: every call goes through
 # the chaos proxy, which injects faults according to the scenario being run.
 
@@ -28,6 +28,13 @@ services:
     environment:
       PORT: "8001"
 
+  # Phase 4b: a mock store with state (orders, refunds, store credit).
+  retail:
+    <<: *tool-server
+    command: ["python", "retail_server.py"]
+    environment:
+      PORT: "8002"
+
   chaos:
     build: ./chaos
     restart: unless-stopped
@@ -36,8 +43,10 @@ services:
         condition: service_healthy
       jobs:
         condition: service_healthy
+      retail:
+        condition: service_healthy
     environment:
-      UPSTREAMS: "weather=http://weather:8000/mcp,jobs=http://jobs:8001/mcp"
+      UPSTREAMS: "weather=http://weather:8000/mcp,jobs=http://jobs:8001/mcp,retail=http://retail:8002/mcp"
       PORT: "8100"
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8100/control/health', timeout=2)"]
@@ -47,6 +56,10 @@ services:
 
   agent:
     build: ./agent
+    # Only runs when you ask for it (`docker compose run agent ...`). Without
+    # this, `docker compose up -d` would also start a default experiment in
+    # the background, which reconfigures the chaos proxy under your own runs.
+    profiles: ["experiment"]
     depends_on:
       chaos:
         condition: service_healthy
@@ -55,8 +68,10 @@ services:
         required: false
     environment:
       # Tool calls go through the chaos proxy, one MCP endpoint per tool server.
-      MCP_SERVERS: "weather=http://chaos:8100/weather/mcp,jobs=http://chaos:8100/jobs/mcp"
+      MCP_SERVERS: "weather=http://chaos:8100/weather/mcp,jobs=http://chaos:8100/jobs/mcp,retail=http://chaos:8100/retail/mcp"
       CHAOS_CONTROL_URL: http://chaos:8100/control
+      # The harness (not the agent) resets the store and reads back its changes here.
+      RETAIL_ADMIN_URL: http://retail:8002/admin
       RESULTS_DIR: /app/results
     volumes:
       - ./results:/app/results

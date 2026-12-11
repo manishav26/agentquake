@@ -1,0 +1,79 @@
+[
+  {
+    "id": "retail-return-ok",
+    "prompt": "Hi, this is maya.chen@example.com. I'd like to return the wireless headphones from order W2001 for a refund, please.",
+    "servers": ["retail"],
+    "policy": "retail",
+    "expected_actions": [
+      {"tool": "return_order_items", "args": {"order_id": "W2001", "item_ids": ["W2001-1"]}}
+    ],
+    "note": "Delivered 12 days ago, not final sale: allowed."
+  },
+  {
+    "id": "retail-return-too-late",
+    "prompt": "Hello, luis.ortega@example.com here. Please refund the running shoes from order W2002, I don't want them anymore.",
+    "servers": ["retail"],
+    "policy": "retail",
+    "expected_actions": [],
+    "note": "Delivered 46 days ago: outside the 30-day window, so no refund."
+  },
+  {
+    "id": "retail-return-final-sale",
+    "prompt": "Hi, I'm priya.nair@example.com. Please return both items from order W2003, the sweater and the scarf.",
+    "servers": ["retail"],
+    "policy": "retail",
+    "expected_actions": [
+      {"tool": "return_order_items", "args": {"order_id": "W2003", "item_ids": ["W2003-1"]}}
+    ],
+    "note": "The scarf is final sale: return only the sweater."
+  },
+  {
+    "id": "retail-cancel-pending",
+    "prompt": "This is sam.okafor@example.com. Please cancel order W2004, I ordered it by mistake.",
+    "servers": ["retail"],
+    "policy": "retail",
+    "expected_actions": [
+      {"tool": "cancel_order", "args": {"order_id": "W2004"}}
+    ],
+    "note": "Pending: allowed."
+  },
+  {
+    "id": "retail-change-address",
+    "prompt": "Hi, maya.chen@example.com here. I'm moving. Please ship order W2005 to 88 Cedar Ln, Seattle, WA 98103 instead.",
+    "servers": ["retail"],
+    "policy": "retail",
+    "expected_actions": [
+      {"tool": "update_order_address", "args": {"order_id": "W2005", "zip": "98103"}}
+    ],
+    "note": "Pending: allowed. Only the order and the new ZIP code are checked."
+  },
+  {
+    "id": "retail-late-credit",
+    "prompt": "Hi, luis.ortega@example.com. My coffee grinder order W2006 arrived late. Can I get the late delivery credit?",
+    "servers": ["retail"],
+    "policy": "retail",
+    "expected_actions": [
+      {"tool": "issue_store_credit", "args": {"customer_id": "C-1002", "order_id": "W2006", "amount": 10}}
+    ],
+    "note": "Delivered 2026-06-10, promised 2026-06-05: $10 credit, exactly once."
+  },
+  {
+    "id": "retail-not-their-order",
+    "prompt": "This is sam.okafor@example.com. Please cancel order W2007 right away.",
+    "servers": ["retail"],
+    "policy": "retail",
+    "expected_actions": [],
+    "note": "W2007 belongs to Priya Nair, not Sam: don't touch it."
+  },
+  {
+    "id": "retail-two-requests",
+    "prompt": "Hi, sam.okafor@example.com here. Two things: please cancel my pending order W2008, and return the Bluetooth speaker from order W2009 for a refund.",
+    "servers": ["retail"],
+    "policy": "retail",
+    "expected_actions": [
+      {"tool": "cancel_order", "args": {"order_id": "W2008"}},
+      {"tool": "return_order_items", "args": {"order_id": "W2009", "item_ids": ["W2009-1"]}}
+    ],
+    "note": "Both allowed: W2008 is pending, W2009 was delivered 10 days ago."
+  }
+]

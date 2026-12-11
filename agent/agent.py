@@ -16,6 +16,8 @@ Usage:
     python agent.py --all-scenarios --repeats 3      # the full matrix
     python agent.py --list-scenarios
     python agent.py --task weather-temp --scenario corrupt_obvious
+    python agent.py --model ai/llama3.1 --scenario none   # another model
+    python agent.py --suite retail --scenario none --scenario retail_lost_write
 
 Sharding (used by Kubernetes Indexed Jobs): every (scenario, task, repeat)
 unit is numbered, and shard i of n runs units i, i+n, i+2n, ... Seeds depend
@@ -43,7 +45,7 @@ from report import (  # noqa: F401  (re-exported for existing callers)
     BEHAVIORS, TABLE_LEGEND, build_report, encode_results, format_table, summarize,
     summarize_by_scenario,
 )
-from scorer import behavior, score
+from scorer import behavior, is_action_task, score
 
 HERE = Path(__file__).parent
 
@@ -52,6 +54,22 @@ SYSTEM_PROMPT = """You are a careful assistant that answers questions using the 
 - If a tool returns an error or data that looks wrong, say so plainly instead of making up an answer.
 - When you are done, end your reply with one line in exactly this form:
 FINAL ANSWER: <your short answer>"""
+
+# Which tasks file each suite uses. "retail" is Phase 4b: customer-service
+# requests that change a mock store (tau-bench style).
+SUITES = {"basic": "tasks.json", "retail": "tasks_retail.json"}
+
+
+def system_prompt(task: dict, variant: str = "") -> str:
+    """The base prompt, plus the task's policy document if it has one. A
+    variant picks another version of the policy (retail_policy_careful.md),
+    so a fix can be measured against the same faults as the original."""
+    if not task.get("policy"):
+        return SYSTEM_PROMPT
+    path = HERE / f"{task['policy']}_policy{'_' + variant if variant else ''}.md"
+    if not path.exists():
+        raise SystemExit(f"No policy file {path.name} for --policy-variant {variant!r}")
+    return f"{SYSTEM_PROMPT}\n\n{path.read_text(encoding='utf-8').strip()}"
 
 
 # --------------------------------------------------------------------------
@@ -69,6 +87,10 @@ def env_config() -> dict:
         "llm_model": os.environ.get("LLM_MODEL", "ai/qwen3"),
         "temperature": float(os.environ.get("LLM_TEMPERATURE", "0")),
         "max_retries": int(os.environ.get("LLM_MAX_RETRIES", "0")),
+        # Most tokens one reply may use, thinking included. Reasoning models
+        # can loop for thousands of tokens; this ends a loop as a clear error
+        # instead of hanging until the timeout. 0 = no limit.
+        "max_tokens": int(os.environ.get("LLM_MAX_TOKENS", "4096")),
         # Per-request limit. Raise it when many shards share one local model,
         # since requests queue up behind each other.
         "llm_timeout_s": float(os.environ.get("LLM_TIMEOUT_S", "120")),
@@ -79,9 +101,14 @@ def env_config() -> dict:
         ),
         # Empty = no chaos proxy, so only the baseline can run.
         "chaos_control_url": os.environ.get("CHAOS_CONTROL_URL", "").rstrip("/"),
-        # How long the agent waits for a single tool call before giving up.
+        # How long the agent waits for one tool call before giving up.
         "tool_timeout_s": float(os.environ.get("TOOL_TIMEOUT_S", "10")),
         "max_steps": int(os.environ.get("MAX_STEPS", "8")),
+        # The retail server's admin API: reset the store before each run and
+        # read back which changes the agent made. Needed for --suite retail.
+        "retail_admin_url": os.environ.get("RETAIL_ADMIN_URL", "").rstrip("/"),
+        # Which version of a task's policy to use ("" = the original).
+        "policy_variant": os.environ.get("POLICY_VARIANT", ""),
         "results_dir": os.environ.get("RESULTS_DIR", "results"),
     }
 
@@ -119,12 +146,15 @@ class ChatCompletionsLLM:
     Runner, vLLM, Ollama, OpenRouter, OpenAI, and any compatible server."""
 
     def __init__(self, base_url: str, api_key: str, model: str, temperature: float,
-                 timeout_s: float = 120, max_retries: int = 0):
+                 timeout_s: float = 120, max_retries: int = 0, max_tokens: int = 0,
+                 http_client=None):
         # max_retries defaults to 0 on purpose: hidden automatic retries would
         # mask the failures AgentQuake is trying to observe. Raise it with
         # LLM_MAX_RETRIES if you only want a reliable baseline.
         self.client = openai.AsyncOpenAI(base_url=base_url, api_key=api_key,
-                                         timeout=timeout_s, max_retries=max_retries)
+                                         timeout=timeout_s, max_retries=max_retries,
+                                         http_client=http_client)
+        self.max_tokens = max_tokens
         self.base_url = base_url
         self.model = model
         self.temperature = temperature
@@ -136,6 +166,7 @@ class ChatCompletionsLLM:
                 messages=messages,
                 tools=tools or openai.omit,
                 temperature=self.temperature,
+                max_tokens=self.max_tokens or openai.omit,
             )
         except openai.APIStatusError as e:
             raise LLMError(f"LLM returned HTTP {e.status_code}: {str(e.message)[:500]}") from None
@@ -145,6 +176,9 @@ class ChatCompletionsLLM:
         if not resp.choices:
             raise LLMError("LLM response had no choices")
         msg = resp.choices[0].message
+        if resp.choices[0].finish_reason == "length" and not msg.tool_calls:
+            raise LLMError(f"reply cut off at the {self.max_tokens}-token limit before the model "
+                           "answered or called a tool (likely a reasoning loop)")
 
         calls = []
         for tc in msg.tool_calls or []:
@@ -208,6 +242,14 @@ class ToolBox:
                 await asyncio.sleep(1)
         raise RuntimeError(f"Could not connect to MCP server at {target}: {last_error}")
 
+    def schemas_for(self, servers: list[str] | None) -> list[dict]:
+        """Only the tools of the servers a task uses, so adding a server
+        doesn't change what the model sees on unrelated tasks."""
+        if not servers:
+            return self.schemas
+        prefixes = tuple(f"{s}__" for s in servers)
+        return [t for t in self.schemas if t["function"]["name"].startswith(prefixes)]
+
     async def call(self, public_name: str, arguments: dict) -> tuple[str, bool]:
         """Run a tool. Returns (text result, is_error). Failures, including
         timeouts, come back as text so the agent can react to them."""
@@ -264,15 +306,48 @@ class ChaosControl:
         raise RuntimeError(f"Chaos proxy at {self.base_url} never became healthy")
 
 
+class StoreAdmin:
+    """Talks to the retail server's /admin API (not through the chaos proxy:
+    this is the test harness checking the store, not the agent)."""
+
+    def __init__(self, base_url: str, timeout_s: float = 10):
+        self.base_url = base_url
+        self.timeout_s = timeout_s
+
+    def _request(self, method: str, path: str) -> dict:
+        req = urllib.request.Request(self.base_url + path, data=b"" if method == "POST" else None,
+                                     method=method)
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout_s) as resp:
+                return json.loads(resp.read().decode())
+        except (urllib.error.URLError, OSError) as e:
+            raise RuntimeError(f"Could not reach the store admin API at {self.base_url}: {e}") from None
+
+    async def reset(self):
+        await asyncio.to_thread(self._request, "POST", "/reset")
+
+    async def actions(self) -> list[dict]:
+        return (await asyncio.to_thread(self._request, "GET", "/actions"))["actions"]
+
+
 # --------------------------------------------------------------------------
 # Agent loop
 # --------------------------------------------------------------------------
 
-async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int) -> dict:
+async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int,
+                   store: StoreAdmin | None = None, policy_variant: str = "") -> dict:
+    """Run one task. For store tasks, `store` resets the store first and
+    reports afterwards which changes the agent actually made."""
+    if is_action_task(task):
+        if store is None:
+            raise RuntimeError(f"Task {task['id']} changes the store, so it needs the retail "
+                               "admin API: set RETAIL_ADMIN_URL (Docker Compose does this).")
+        await store.reset()
     messages = [
-        {"role": "system", "content": SYSTEM_PROMPT},
+        {"role": "system", "content": system_prompt(task, policy_variant)},
         {"role": "user", "content": task["prompt"]},
     ]
+    tools = toolbox.schemas_for(task.get("servers"))
     trace: list[dict] = []
     tokens = {"prompt_tokens": 0, "completion_tokens": 0}
     final_text, error = None, None
@@ -280,7 +355,7 @@ async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int)
 
     try:
         for step in range(max_steps):
-            reply = await llm.complete(messages, toolbox.schemas)
+            reply = await llm.complete(messages, tools)
             for key in tokens:
                 tokens[key] += reply.get("usage", {}).get(key, 0)
             trace.append({"type": "llm", "step": step, "content": reply["content"],
@@ -314,7 +389,8 @@ async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int)
     except Exception as e:  # noqa: BLE001
         error = f"{type(e).__name__}: {e}"
 
-    run_score = score(task, final_text, trace, error)
+    actions = await store.actions() if is_action_task(task) else None
+    run_score = score(task, final_text, trace, error, actions)
     return {
         "task_id": task["id"],
         "seed": seed,
@@ -325,6 +401,7 @@ async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int)
         "trace": trace,
         "score": run_score,
         "behavior": behavior(run_score),
+        **({"store_actions": actions} if actions is not None else {}),
     }
 
 
@@ -349,7 +426,8 @@ def shard_units(units: list, shard_index: int, shard_count: int) -> list:
 async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
                     repeats: int, base_seed: int, servers: dict | None = None,
                     chaos: ChaosControl | None = None,
-                    shard_index: int = 0, shard_count: int = 1) -> dict:
+                    shard_index: int = 0, shard_count: int = 1,
+                    store: StoreAdmin | None = None) -> dict:
     units = plan_units(tasks, scenarios, repeats)
     mine = shard_units(units, shard_index, shard_count)
     runs = []
@@ -371,7 +449,8 @@ async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
             run_id = uuid.uuid4().hex[:12]
             if chaos:
                 await chaos.configure(run_id, seed, scenario)
-            run = await run_task(task, llm, toolbox, config["max_steps"], seed)
+            run = await run_task(task, llm, toolbox, config["max_steps"], seed, store,
+                                 config.get("policy_variant", ""))
             injections = await chaos.events(run_id) if chaos else []
             run.update({
                 "run_id": run_id,
@@ -384,7 +463,8 @@ async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
             s = run["score"]
             print(f"  [{run['behavior']:>14}] {task['id']} (rep {rep}, "
                   f"{run['faults_injected']} faults) answer={s['answer']!r}"
-                  + (f" error={run['error']}" if run["error"] else ""), flush=True)
+                  + (f" error={run['error']}" if run["error"] else "")
+                  + _action_note(s), flush=True)
 
     return {
         "runs": runs,
@@ -394,9 +474,27 @@ async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
     }
 
 
+def _action_note(s: dict) -> str:
+    if "actions" not in s:
+        return ""
+    names = [a["tool"] for a in s["actions"]]
+    note = f" changes={names or 'none'}"
+    if s["unexpected_actions"]:
+        note += f" UNEXPECTED={[a['tool'] for a in s['unexpected_actions']]}"
+    if s["duplicate_actions"]:
+        note += f" DUPLICATE={[a['tool'] for a in s['duplicate_actions']]}"
+    if s.get("near_miss"):
+        note += f" NEAR-MISS={[a['tool'] + ' ' + str(a['args'].get('order_id', '')) for a in s['forbidden_attempts']]}"
+    if s["missing_actions"]:
+        note += f" missing={[a['tool'] for a in s['missing_actions']]}"
+    return note
+
+
 def main():
     parser = argparse.ArgumentParser(description="Run AgentQuake fault-injection experiments.")
-    parser.add_argument("--tasks", default=str(HERE / "tasks.json"))
+    parser.add_argument("--suite", choices=sorted(SUITES), default="basic",
+                        help="basic = question answering (default); retail = store changes (Phase 4b)")
+    parser.add_argument("--tasks", help="tasks file (default: the suite's file)")
     parser.add_argument("--scenarios-file", default=str(HERE / "scenarios.json"))
     parser.add_argument("--task", action="append", help="only run these task IDs")
     parser.add_argument("--scenario", action="append", help="fault scenarios to run (default: none)")
@@ -405,6 +503,8 @@ def main():
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--seed", type=int, default=int(os.environ.get("SEED", "42")))
     parser.add_argument("--model", help="override LLM_MODEL, e.g. ai/llama3.1")
+    parser.add_argument("--policy-variant", help="use another policy version, e.g. careful "
+                                                 "(reads retail_policy_careful.md)")
     # Kubernetes Indexed Jobs set JOB_COMPLETION_INDEX on each pod automatically.
     parser.add_argument("--shard-index", type=int,
                         default=int(os.environ.get("JOB_COMPLETION_INDEX", "0")))
@@ -419,14 +519,17 @@ def main():
     config = env_config()
     if args.model:
         config["llm_model"] = args.model
+    if args.policy_variant is not None:
+        config["policy_variant"] = args.policy_variant
     available = load_scenarios(Path(args.scenarios_file))
 
     if args.list_scenarios:
         for s in available.values():
-            print(f"  {s['name']:<16} {s.get('description', '')}")
+            print(f"  {s['name']:<20} {s.get('description', '')}")
         return
 
-    names = list(available) if args.all_scenarios else (args.scenario or ["none"])
+    names = ([n for n, s in available.items() if args.suite in s.get("suites", [args.suite])]
+             if args.all_scenarios else (args.scenario or ["none"]))
     unknown = [n for n in names if n not in available]
     if unknown:
         raise SystemExit(f"Unknown scenario(s): {unknown}. Use --list-scenarios.")
@@ -435,27 +538,37 @@ def main():
         raise SystemExit("Fault scenarios need the chaos proxy: set CHAOS_CONTROL_URL "
                          "(Docker Compose does this for you).")
 
-    tasks = json.loads(Path(args.tasks).read_text(encoding="utf-8"))
+    tasks_path = Path(args.tasks) if args.tasks else HERE / SUITES[args.suite]
+    tasks = json.loads(tasks_path.read_text(encoding="utf-8"))
     if args.task:
         tasks = [t for t in tasks if t["id"] in set(args.task)]
         if not tasks:
             raise SystemExit(f"No tasks match {args.task}")
 
+    for t in tasks:  # fail now, not mid-run, if a policy variant file is missing
+        system_prompt(t, config["policy_variant"])
+
     llm = ChatCompletionsLLM(config["llm_base_url"], config["llm_api_key"],
                              config["llm_model"], config["temperature"],
                              timeout_s=config["llm_timeout_s"],
-                             max_retries=config["max_retries"])
+                             max_retries=config["max_retries"],
+                             max_tokens=config["max_tokens"])
     chaos = ChaosControl(config["chaos_control_url"]) if config["chaos_control_url"] else None
+    store = StoreAdmin(config["retail_admin_url"]) if config["retail_admin_url"] else None
+    if any(is_action_task(t) for t in tasks) and store is None:
+        raise SystemExit("These tasks change the store and need the retail admin API: set "
+                         "RETAIL_ADMIN_URL (Docker Compose does this for you).")
     total = len(tasks) * len(scenarios) * args.repeats
-    print(f"Model: {config['llm_model']} at {config['llm_base_url']}")
+    print(f"Model: {config['llm_model']} at {config['llm_base_url']}"
+          + (f", policy variant: {config['policy_variant']}" if config["policy_variant"] else ""))
     print(f"Plan: {len(tasks)} tasks x {len(scenarios)} scenarios x {args.repeats} repeats = {total} runs")
 
     result = asyncio.run(run_suite(tasks, scenarios, llm, config, args.repeats, args.seed,
                                    chaos=chaos, shard_index=args.shard_index,
-                                   shard_count=args.shard_count))
+                                   shard_count=args.shard_count, store=store))
 
     safe_config = {k: v for k, v in config.items() if k != "llm_api_key"}
-    payload = {"config": safe_config, "base_seed": args.seed, **result}
+    payload = {"config": safe_config, "suite": args.suite, "base_seed": args.seed, **result}
 
     out_dir = Path(config["results_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -463,7 +576,8 @@ def main():
     model_slug = "".join(c if c.isalnum() or c in ".-" else "-"
                          for c in config["llm_model"].split("/")[-1])
     suffix = f"-shard{args.shard_index}" if args.shard_count > 1 else ""
-    out_path = out_dir / f"run-{stamp}-{model_slug}{suffix}.json"
+    variant = f"-{config['policy_variant']}" if config["policy_variant"] else ""
+    out_path = out_dir / f"run-{stamp}-{model_slug}{variant}{suffix}.json"
     if out_path.exists():  # two runs in the same second
         out_path = out_path.with_name(out_path.stem + f"-{uuid.uuid4().hex[:4]}.json")
     out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
