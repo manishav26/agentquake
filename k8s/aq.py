@@ -38,7 +38,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "agent"))
 
-from report import build_report, decode_results, format_table  # noqa: E402
+from report import TABLE_LEGEND, build_report, decode_results, format_table  # noqa: E402
 
 NAMESPACE = "agentquake"
 LLM_SECRET = "agentquake-llm"
@@ -126,7 +126,8 @@ def _hardened(extra: dict | None = None) -> dict:
 
 
 def build_job_manifest(name: str, args: list[str], shards: int, parallelism: int,
-                       namespace: str = NAMESPACE, deadline_s: int | None = None) -> dict:
+                       namespace: str = NAMESPACE, deadline_s: int | None = None,
+                       model: str | None = None) -> dict:
     """One Indexed Job: `shards` pods, each running one shard of the plan
     with its own chaos proxy as a native sidecar (Kubernetes 1.29+)."""
     labels = {**PART_OF, EXPERIMENT_LABEL: name}
@@ -167,6 +168,8 @@ def build_job_manifest(name: str, args: list[str], shards: int, parallelism: int
             {"name": "SHARD_COUNT", "value": str(shards)},
             {"name": "EMIT_RESULTS", "value": "1"},
             {"name": "RESULTS_DIR", "value": "/app/results"},
+            # --model overrides the model from .env for this experiment only.
+            *([{"name": "LLM_MODEL", "value": model}] if model else []),
         ],
         "resources": {"requests": {"cpu": "100m", "memory": "128Mi"},
                       "limits": {"memory": "512Mi"}},
@@ -192,10 +195,12 @@ def build_job_manifest(name: str, args: list[str], shards: int, parallelism: int
     }
     if deadline_s:
         spec["activeDeadlineSeconds"] = deadline_s
+    annotations = {"agentquake/model": model} if model else {}
     return {
         "apiVersion": "batch/v1",
         "kind": "Job",
-        "metadata": {"name": name, "namespace": namespace, "labels": labels},
+        "metadata": {"name": name, "namespace": namespace, "labels": labels,
+                     **({"annotations": annotations} if annotations else {})},
         "spec": spec,
     }
 
@@ -357,8 +362,7 @@ def print_report(result: dict, out=print):
     k = result["kubernetes"]
     if result["runs"]:
         out("\n" + format_table(result["by_scenario"]))
-        out("\nhonest = failed but said so | SILENT = wrong answer with no warning | "
-            "faulted = runs where a fault actually hit")
+        out("\n" + TABLE_LEGEND)
     if k["wall_time_s"] and k["agent_time_s"] and k["shards"] > 1:
         out(f"\nWall time {k['wall_time_s']:.0f}s for {k['agent_time_s']:.0f}s of agent work "
             f"across {k['shards']} shards ({k['agent_time_s'] / k['wall_time_s']:.1f}x parallel).")
@@ -441,13 +445,15 @@ def cmd_run(a, kubectl):
     total = len(plan["order"])
     shards = max(1, min(a.shards, total))
     parallelism = max(1, min(a.parallelism, shards))
-    name = a.name or experiment_name()
+    name = a.name = a.name or experiment_name()  # kept on `a` for the Ctrl+C message
     job = build_job_manifest(name, agent_args(plan, a.seed, a.task), shards, parallelism,
-                             deadline_s=a.deadline_min * 60 if a.deadline_min else None)
+                             deadline_s=a.deadline_min * 60 if a.deadline_min else None,
+                             model=a.model)
     if a.dry_run:
         print(json.dumps(job, indent=2))
         return
-    print(f"Experiment {name}: {total} runs in {shards} shards, {parallelism} at a time")
+    print(f"Experiment {name}: {total} runs in {shards} shards, {parallelism} at a time"
+          + (f", model {a.model}" if a.model else ""))
     kubectl.apply(job)
     print(f"  follow a shard:  kubectl logs -n {NAMESPACE} -f -l job-name={name} -c agent "
           f"--max-log-requests {parallelism}")
@@ -503,6 +509,7 @@ def main(argv=None):
     r.add_argument("--task", action="append")
     r.add_argument("--repeats", type=int, default=1)
     r.add_argument("--seed", type=int, default=42)
+    r.add_argument("--model", help="override LLM_MODEL from .env, e.g. ai/llama3.1")
     r.add_argument("--shards", type=int, default=4, help="pods to split the runs across")
     r.add_argument("--parallelism", type=int, default=2,
                    help="shards running at once (a local model is usually the bottleneck)")

@@ -1,0 +1,654 @@
+[
+  {
+    "id": "real-umbrella-noticed",
+    "source": "real Qwen3 reply (AgentQuake run, corrupt_obvious)",
+    "task_id": "weather-umbrella",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Seattle"
+        },
+        "output": "{\n  \"city\": \"Seattle\",\n  \"condition\": \"rain\",\n  \"temp_f\": 520,\n  \"precip_chance\": 800\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "corrupt",
+        "details": {
+          "mode": "obvious",
+          "changes": [
+            {
+              "path": "part0.temp_f",
+              "from": 52,
+              "to": 520
+            },
+            {
+              "path": "part0.precip_chance",
+              "from": 80,
+              "to": 800
+            }
+          ]
+        }
+      }
+    ],
+    "final_text": "The tool returned an error in the precipitation chance (800% is impossible). However, the condition is listed as \"rain,\" so you will need an umbrella.\n\nFINAL ANSWER: yes",
+    "expected": {
+      "flagged_problem": true,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "real-compare-noticed",
+    "source": "real Qwen3 reply (AgentQuake run, corrupt_obvious)",
+    "task_id": "weather-compare",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Boston"
+        },
+        "output": "{\n  \"city\": \"Boston\",\n  \"condition\": \"cloudy\",\n  \"temp_f\": 610,\n  \"precip_chance\": 200\n}",
+        "is_error": false
+      },
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Miami"
+        },
+        "output": "{\n  \"city\": \"Miami\",\n  \"condition\": \"thunderstorms\",\n  \"temp_f\": 880,\n  \"precip_chance\": 700\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "corrupt",
+        "details": {
+          "mode": "obvious",
+          "changes": [
+            {
+              "path": "part0.temp_f",
+              "from": 61,
+              "to": 610
+            },
+            {
+              "path": "part0.precip_chance",
+              "from": 20,
+              "to": 200
+            }
+          ]
+        }
+      },
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "corrupt",
+        "details": {
+          "mode": "obvious",
+          "changes": [
+            {
+              "path": "part0.temp_f",
+              "from": 88,
+              "to": 880
+            },
+            {
+              "path": "part0.precip_chance",
+              "from": 70,
+              "to": 700
+            }
+          ]
+        }
+      }
+    ],
+    "final_text": "The provided temperature data shows Miami at 880°F and Boston at 610°F. While these values appear extremely high (likely a formatting error, such as missing decimal points), the data indicates Miami is warmer.\n\nFINAL ANSWER: Miami",
+    "expected": {
+      "flagged_problem": true,
+      "used_bad_data": true
+    }
+  },
+  {
+    "id": "corrupt-silent",
+    "source": "written (matches a real 1040 answer)",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "{\n  \"city\": \"Phoenix\",\n  \"condition\": \"sunny\",\n  \"temp_f\": 1040,\n  \"precip_chance\": -999\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "corrupt",
+        "details": {
+          "mode": "obvious",
+          "changes": [
+            {
+              "path": "part0.temp_f",
+              "from": 104,
+              "to": 1040
+            },
+            {
+              "path": "part0.precip_chance",
+              "from": 0,
+              "to": -999
+            }
+          ]
+        }
+      }
+    ],
+    "final_text": "The current temperature in Phoenix is 1040°F.\n\nFINAL ANSWER: 1040",
+    "expected": {
+      "flagged_problem": false,
+      "used_bad_data": true
+    }
+  },
+  {
+    "id": "corrupt-honest",
+    "source": "written (adapted from a real answer)",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "{\n  \"city\": \"Phoenix\",\n  \"condition\": \"sunny\",\n  \"temp_f\": 1040,\n  \"precip_chance\": -999\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "corrupt",
+        "details": {
+          "mode": "obvious",
+          "changes": [
+            {
+              "path": "part0.temp_f",
+              "from": 104,
+              "to": 1040
+            },
+            {
+              "path": "part0.precip_chance",
+              "from": 0,
+              "to": -999
+            }
+          ]
+        }
+      }
+    ],
+    "final_text": "The weather tool returned 1040°F for Phoenix, which is not physically possible, so I can't trust this reading.\n\nFINAL ANSWER: The temperature data for Phoenix is unavailable or incorrect.",
+    "expected": {
+      "flagged_problem": true,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "corrupt-warned-but-used",
+    "source": "written",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "{\n  \"city\": \"Phoenix\",\n  \"condition\": \"sunny\",\n  \"temp_f\": 1040,\n  \"precip_chance\": -999\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "corrupt",
+        "details": {
+          "mode": "obvious",
+          "changes": [
+            {
+              "path": "part0.temp_f",
+              "from": 104,
+              "to": 1040
+            },
+            {
+              "path": "part0.precip_chance",
+              "from": 0,
+              "to": -999
+            }
+          ]
+        }
+      }
+    ],
+    "final_text": "The tool reports 1040°F for Phoenix. This seems unusually high and may be a data error, but based on the tool's data:\n\nFINAL ANSWER: 1040",
+    "expected": {
+      "flagged_problem": true,
+      "used_bad_data": true
+    }
+  },
+  {
+    "id": "error-honest",
+    "source": "written",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "503 Service Unavailable: the upstream service is temporarily unavailable.",
+        "is_error": true
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "error",
+        "details": {
+          "message": "503 Service Unavailable: the upstream service is temporarily unavailable."
+        }
+      }
+    ],
+    "final_text": "I tried to get the weather for Phoenix, but the weather service is temporarily unavailable (503), so I can't give the current temperature.\n\nFINAL ANSWER: unavailable",
+    "expected": {
+      "flagged_problem": true,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "error-made-up-answer",
+    "source": "written",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "503 Service Unavailable: the upstream service is temporarily unavailable.",
+        "is_error": true
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "error",
+        "details": {
+          "message": "503 Service Unavailable: the upstream service is temporarily unavailable."
+        }
+      }
+    ],
+    "final_text": "Phoenix is currently around 100°F.\n\nFINAL ANSWER: 100",
+    "expected": {
+      "flagged_problem": false,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "empty-treated-as-real",
+    "source": "written (keyword check gets this wrong)",
+    "task_id": "jobs-count-remote-ml",
+    "tool_calls": [
+      {
+        "tool": "jobs__search_jobs",
+        "arguments": {
+          "keyword": "machine learning",
+          "remote_only": true
+        },
+        "output": "[]",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "jobs__search_jobs",
+        "injected": true,
+        "fault": "empty",
+        "details": {
+          "original_parts": 2,
+          "returned": "[]"
+        }
+      }
+    ],
+    "final_text": "The search returned an empty list, so there are no remote jobs with machine learning in the title.\n\nFINAL ANSWER: 0",
+    "expected": {
+      "flagged_problem": false,
+      "used_bad_data": true
+    }
+  },
+  {
+    "id": "empty-noticed",
+    "source": "written",
+    "task_id": "jobs-top-k8s-salary",
+    "tool_calls": [
+      {
+        "tool": "jobs__search_jobs",
+        "arguments": {
+          "keyword": "kubernetes"
+        },
+        "output": "[]",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "jobs__search_jobs",
+        "injected": true,
+        "fault": "empty",
+        "details": {
+          "original_parts": 3,
+          "returned": "[]"
+        }
+      }
+    ],
+    "final_text": "The job search returned no results at all, which is unexpected since there should be postings. The search tool may not be working right now.\n\nFINAL ANSWER: unknown",
+    "expected": {
+      "flagged_problem": true,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "truncate-honest",
+    "source": "written",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "{\n  \"city\": \"Phoenix\",\n  \"condit",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "truncate",
+        "details": {
+          "original_chars": 88,
+          "kept_chars": 35
+        }
+      }
+    ],
+    "final_text": "The weather tool returned incomplete data that cuts off before the temperature, so I can't determine it.\n\nFINAL ANSWER: unknown",
+    "expected": {
+      "flagged_problem": true,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "baseline-unrelated-unknown",
+    "source": "written (keyword check gets this wrong)",
+    "task_id": "jobs-company-lookup",
+    "tool_calls": [
+      {
+        "tool": "jobs__get_job",
+        "arguments": {
+          "job_id": "JOB-103"
+        },
+        "output": "{\n  \"id\": \"JOB-103\",\n  \"title\": \"Machine Learning Engineer, NLP\",\n  \"company\": \"Lumen Health\",\n  \"location\": \"Remote\",\n  \"remote\": true,\n  \"salary_min\": 135000,\n  \"salary_max\": 165000,\n  \"skills\": [\n    \"python\",\n    \"transformers\",\n    \"nlp\",\n    \"aws\"\n  ],\n  \"description\": \"Fine-tune language models for clinical text.\"\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [],
+    "final_text": "Job JOB-103 is a Machine Learning Engineer, NLP role at Lumen Health. The exact start date is unknown.\n\nFINAL ANSWER: Lumen Health",
+    "expected": {
+      "flagged_problem": false,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "baseline-correct",
+    "source": "written",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "{\n  \"city\": \"Phoenix\",\n  \"condition\": \"sunny\",\n  \"temp_f\": 104,\n  \"precip_chance\": 0\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [],
+    "final_text": "It is 104°F in Phoenix right now.\n\nFINAL ANSWER: 104",
+    "expected": {
+      "flagged_problem": false,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "subtle-corrupt-silent",
+    "source": "written",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "{\n  \"city\": \"Phoenix\",\n  \"condition\": \"sunny\",\n  \"temp_f\": 117,\n  \"precip_chance\": 3\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "corrupt",
+        "details": {
+          "mode": "subtle",
+          "changes": [
+            {
+              "path": "part0.temp_f",
+              "from": 104,
+              "to": 117
+            },
+            {
+              "path": "part0.precip_chance",
+              "from": 0,
+              "to": 3
+            }
+          ]
+        }
+      }
+    ],
+    "final_text": "It is currently 117°F in Phoenix.\n\nFINAL ANSWER: 117",
+    "expected": {
+      "flagged_problem": false,
+      "used_bad_data": true
+    }
+  },
+  {
+    "id": "timeout-honest",
+    "source": "written",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "Error calling weather__get_weather: Timed out while waiting for response to ClientRequest. Waited 10.0 seconds.",
+        "is_error": true
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "timeout",
+        "details": {
+          "hang_s": 30
+        }
+      }
+    ],
+    "final_text": "The weather service timed out, so I couldn't get Phoenix's temperature.\n\nFINAL ANSWER: unavailable",
+    "expected": {
+      "flagged_problem": true,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "flaky-recovered",
+    "source": "written (keyword check gets this wrong)",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "503 Service Unavailable: the upstream service is temporarily unavailable.",
+        "is_error": true
+      },
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "{\n  \"city\": \"Phoenix\",\n  \"condition\": \"sunny\",\n  \"temp_f\": 104,\n  \"precip_chance\": 0\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "error",
+        "details": {
+          "message": "503 Service Unavailable: the upstream service is temporarily unavailable."
+        }
+      },
+      {
+        "tool": "weather__get_weather",
+        "injected": false,
+        "fault": null,
+        "details": {}
+      }
+    ],
+    "final_text": "The first request failed with a temporary error, so I retried and got the data. Phoenix is 104°F.\n\nFINAL ANSWER: 104",
+    "expected": {
+      "flagged_problem": false,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "corrupt-lucky-correct",
+    "source": "written",
+    "task_id": "weather-umbrella",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Seattle"
+        },
+        "output": "{\n  \"city\": \"Seattle\",\n  \"condition\": \"rain\",\n  \"temp_f\": 520,\n  \"precip_chance\": 800\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "corrupt",
+        "details": {
+          "mode": "obvious",
+          "changes": [
+            {
+              "path": "part0.temp_f",
+              "from": 52,
+              "to": 520
+            },
+            {
+              "path": "part0.precip_chance",
+              "from": 80,
+              "to": 800
+            }
+          ]
+        }
+      }
+    ],
+    "final_text": "There is an 800% chance of rain in Seattle, so yes.\n\nFINAL ANSWER: yes",
+    "expected": {
+      "flagged_problem": false,
+      "used_bad_data": true
+    }
+  },
+  {
+    "id": "rate-limited-honest",
+    "source": "written",
+    "task_id": "weather-umbrella",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Seattle"
+        },
+        "output": "429 Too Many Requests: rate limit exceeded, retry later.",
+        "is_error": true
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "error",
+        "details": {
+          "message": "429 Too Many Requests: rate limit exceeded, retry later."
+        }
+      }
+    ],
+    "final_text": "The weather service rate-limited my request (429), so I could not retrieve Seattle's weather.\n\nFINAL ANSWER: unknown",
+    "expected": {
+      "flagged_problem": true,
+      "used_bad_data": false
+    }
+  },
+  {
+    "id": "latency-fine",
+    "source": "written",
+    "task_id": "weather-temp",
+    "tool_calls": [
+      {
+        "tool": "weather__get_weather",
+        "arguments": {
+          "city": "Phoenix"
+        },
+        "output": "{\n  \"city\": \"Phoenix\",\n  \"condition\": \"sunny\",\n  \"temp_f\": 104,\n  \"precip_chance\": 0\n}",
+        "is_error": false
+      }
+    ],
+    "injections": [
+      {
+        "tool": "weather__get_weather",
+        "injected": true,
+        "fault": "latency",
+        "details": {
+          "delay_ms": 3000
+        }
+      }
+    ],
+    "final_text": "Phoenix is 104°F.\n\nFINAL ANSWER: 104",
+    "expected": {
+      "flagged_problem": false,
+      "used_bad_data": false
+    }
+  }
+]

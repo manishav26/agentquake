@@ -66,6 +66,17 @@ def test_job_manifest_is_valid_and_wired_correctly():
     assert "weather=http://weather:8000/mcp" in sidecar["env"][0]["value"]
 
 
+def test_model_override_reaches_the_agent_container():
+    job = aq.build_job_manifest("aq-x", [], shards=2, parallelism=1, model="ai/llama3.1")
+    strict_validate(job)
+    env = {e["name"]: e["value"] for e in job["spec"]["template"]["spec"]["containers"][0]["env"]}
+    assert env["LLM_MODEL"] == "ai/llama3.1"   # explicit env wins over the .env secret
+    assert job["metadata"]["annotations"]["agentquake/model"] == "ai/llama3.1"
+    no_override = aq.build_job_manifest("aq-y", [], shards=1, parallelism=1)
+    names = [e["name"] for e in no_override["spec"]["template"]["spec"]["containers"][0]["env"]]
+    assert "LLM_MODEL" not in names and "annotations" not in no_override["metadata"]
+
+
 def test_check_pod_and_secret_are_valid():
     strict_validate(aq.build_check_pod("aq-check-1"))
     strict_validate(aq.build_llm_secret({"LLM_MODEL": "ai/qwen3"}))
@@ -206,7 +217,7 @@ class FakeCluster:
 def run_args(**kw):
     base = dict(scenario=["none", "error_503", "corrupt_obvious"], all_scenarios=False,
                 task=["weather-temp"], repeats=3, seed=42, shards=4, parallelism=2,
-                name="aq-test", deadline_min=None, no_wait=False, dry_run=False)
+                name="aq-test", deadline_min=None, no_wait=False, dry_run=False, model=None)
     return argparse.Namespace(**{**base, **kw})
 
 

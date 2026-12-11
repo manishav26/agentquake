@@ -40,7 +40,8 @@ import openai
 from mcp.client.client import Client
 
 from report import (  # noqa: F401  (re-exported for existing callers)
-    BEHAVIORS, build_report, encode_results, format_table, summarize, summarize_by_scenario,
+    BEHAVIORS, TABLE_LEGEND, build_report, encode_results, format_table, summarize,
+    summarize_by_scenario,
 )
 from scorer import behavior, score
 
@@ -403,6 +404,7 @@ def main():
     parser.add_argument("--list-scenarios", action="store_true")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--seed", type=int, default=int(os.environ.get("SEED", "42")))
+    parser.add_argument("--model", help="override LLM_MODEL, e.g. ai/llama3.1")
     # Kubernetes Indexed Jobs set JOB_COMPLETION_INDEX on each pod automatically.
     parser.add_argument("--shard-index", type=int,
                         default=int(os.environ.get("JOB_COMPLETION_INDEX", "0")))
@@ -415,6 +417,8 @@ def main():
     args = parser.parse_args()
 
     config = env_config()
+    if args.model:
+        config["llm_model"] = args.model
     available = load_scenarios(Path(args.scenarios_file))
 
     if args.list_scenarios:
@@ -456,16 +460,19 @@ def main():
     out_dir = Path(config["results_dir"])
     out_dir.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    model_slug = "".join(c if c.isalnum() or c in ".-" else "-"
+                         for c in config["llm_model"].split("/")[-1])
     suffix = f"-shard{args.shard_index}" if args.shard_count > 1 else ""
-    out_path = out_dir / f"run-{stamp}{suffix}.json"
+    out_path = out_dir / f"run-{stamp}-{model_slug}{suffix}.json"
+    if out_path.exists():  # two runs in the same second
+        out_path = out_path.with_name(out_path.stem + f"-{uuid.uuid4().hex[:4]}.json")
     out_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
     if args.emit_results:
         print(encode_results(payload), flush=True)
 
     print("\n" + format_table(result["by_scenario"]))
-    print("\nhonest = failed but said so | SILENT = wrong answer with no warning | "
-          "faulted = runs where a fault actually hit")
+    print("\n" + TABLE_LEGEND)
     print(f"Saved {out_path}")
 
 
