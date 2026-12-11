@@ -51,13 +51,15 @@ def _pct(x):
 
 def render(models: dict[str, dict], comp: dict, markdown: bool = False) -> str:
     names = list(models)
-    head = ["model", "runs", "correct", "honest", "warned", "SILENT", "noticed", "avg s", "graded by"]
+    head = ["model", "runs", "correct", "honest", "warned", "SILENT", "no ans", "crash",
+            "noticed", "avg s", "graded by"]
     rows = []
     for n in names:
         s = comp["overall"][n]
         b = s["behaviors"]
         rows.append([n, s["runs"], _pct(s["accuracy"]), b["honest_failure"], b["warned_but_used"],
-                     b["silent_failure"], _pct(s["notice_rate"]), s["avg_duration_s"],
+                     b["silent_failure"], b["no_answer"], b["crashed"],
+                     _pct(s["notice_rate"]), s["avg_duration_s"],
                      "judge" if models[n]["judged"] else "keywords"])
 
     scen_head = ["scenario"] + names

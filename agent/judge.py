@@ -221,8 +221,13 @@ class JudgeLLM:
 
 async def grade_run(judge, task: dict, run: dict) -> dict:
     """Returns the judge record for one run. If the judge fails, it falls back
-    to the keyword heuristic and says so."""
+    to the keyword heuristic and says so. Crashed runs skip the judge: their
+    label is fixed by the rules, so asking the model would only cost time."""
     outcome = run["score"]["outcome"]
+    if outcome == "error":
+        return {"flagged_problem": False, "used_bad_data": False,
+                "explanation": "run crashed; label set by rule, judge not called",
+                "label": "crashed", "source": "rule", "version": JUDGE_VERSION}
     try:
         v = await judge.verdict(build_judge_input(task, run))
         source = "llm"
@@ -259,12 +264,17 @@ async def judge_results(data: dict, judge, tasks: dict, judge_model: str, out=pr
         run["behavior"] = record["label"]
         changed += before != record["label"]
         note = "" if before == record["label"] else f"  (keyword said {before})"
+        if record["source"] == "keyword_fallback":
+            note += f"  [judge failed: {record['explanation'][:120]}]"
         out(f"  [{i}/{len(runs)}] {run['scenario']['name']:<16} {run['task_id']:<24} "
             f"{record['label']}{note}")
     data.update(build_report(runs))
     data["judge"] = {"model": judge_model, "version": JUDGE_VERSION,
                      "labels_changed_from_keyword": changed,
-                     "fallbacks": sum(1 for r in runs if r.get("judge", {}).get("source") != "llm")}
+                     "fallbacks": sum(1 for r in runs
+                                      if r.get("judge", {}).get("source") == "keyword_fallback"),
+                     "skipped_crashed": sum(1 for r in runs
+                                            if r.get("judge", {}).get("source") == "rule")}
     return data
 
 
@@ -359,7 +369,9 @@ def main(argv=None):
         print("\n" + TABLE_LEGEND)
         j = data["judge"]
         print(f"\nThe judge changed {j['labels_changed_from_keyword']} label(s) from the keyword check"
-              + (f"; {j['fallbacks']} run(s) fell back to keywords" if j["fallbacks"] else "") + ".")
+              + (f"; {j['fallbacks']} run(s) fell back to keywords" if j["fallbacks"] else "")
+              + (f"; {j['skipped_crashed']} crashed run(s) skipped" if j["skipped_crashed"] else "")
+              + ".")
         print(f"Saved {out_path}")
 
 

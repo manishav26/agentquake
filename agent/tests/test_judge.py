@@ -108,6 +108,16 @@ def test_judge_failure_falls_back_to_keywords():
     assert "TimeoutError" in record["explanation"]
 
 
+def test_crashed_runs_skip_the_judge():
+    case = next(c for c in CASES if c["id"] == "error-honest")
+    run = J.calibration_case_to_run(case, TASKS[case["task_id"]])
+    run["score"]["outcome"] = "error"
+    judge = FixedJudge(flagged=True, used=True)
+    record = asyncio.run(J.grade_run(judge, TASKS[case["task_id"]], run))
+    assert record["label"] == "crashed" and record["source"] == "rule"
+    assert judge.prompts == []   # no model call spent on it
+
+
 # --------------------------------------------------------------------------
 # Calibration
 # --------------------------------------------------------------------------
