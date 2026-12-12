@@ -77,3 +77,42 @@ services:
       - ./results:/app/results
       # The regression library (Phase 5), read-only: --regressions regressions/cases
       - ./regressions:/app/regressions:ro
+
+  # ---------------------------------------------------------------------------
+  # Monitoring (Phase 6), only with: docker compose --profile monitoring up -d
+  # Grafana on http://localhost:3000, Prometheus on http://localhost:9090.
+  # Both listen on this computer only (127.0.0.1), not on your network.
+  # ---------------------------------------------------------------------------
+  results-exporter:
+    build:
+      context: .
+      dockerfile: metrics/Dockerfile
+    profiles: ["monitoring"]
+    environment:
+      RESULTS_DIR: /results
+    volumes:
+      - ./results:/results:ro
+
+  prometheus:
+    image: prom/prometheus:v2.53.0
+    profiles: ["monitoring"]
+    depends_on: [results-exporter]
+    ports:
+      - "127.0.0.1:9090:9090"
+    volumes:
+      - ./metrics/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+
+  grafana:
+    image: grafana/grafana:11.1.0
+    profiles: ["monitoring"]
+    depends_on: [prometheus]
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Viewer
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:-agentquake}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /var/lib/grafana/dashboards/agentquake.json
+    volumes:
+      - ./metrics/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./metrics/grafana/dashboards:/var/lib/grafana/dashboards:ro

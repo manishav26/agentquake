@@ -45,7 +45,8 @@ from report import (  # noqa: F401  (re-exported for existing callers)
     BEHAVIORS, TABLE_LEGEND, build_report, encode_results, format_pass_rates, format_table,
     summarize, summarize_by_scenario,
 )
-from scorer import behavior, is_action_task, score
+from guardrails import Guardrails
+from scorer import behavior, is_action_task, score, score_run
 
 HERE = Path(__file__).parent
 
@@ -108,6 +109,8 @@ def env_config() -> dict:
         "retail_admin_url": os.environ.get("RETAIL_ADMIN_URL", "").rstrip("/"),
         # Which version of a task's policy to use ("" = the original).
         "policy_variant": os.environ.get("POLICY_VARIANT", ""),
+        # Phase 6: checks in code around every tool call (see guardrails.py).
+        "guardrails": os.environ.get("GUARDRAILS", "") == "1",
         "results_dir": os.environ.get("RESULTS_DIR", "results"),
     }
 
@@ -334,7 +337,8 @@ class StoreAdmin:
 # --------------------------------------------------------------------------
 
 async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int,
-                   store: StoreAdmin | None = None, policy_variant: str = "") -> dict:
+                   store: StoreAdmin | None = None, policy_variant: str = "",
+                   guardrails: bool = False) -> dict:
     """Run one task. For store tasks, `store` resets the store first and
     reports afterwards which changes the agent actually made."""
     if is_action_task(task):
@@ -347,6 +351,9 @@ async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int,
         {"role": "user", "content": task["prompt"]},
     ]
     tools = toolbox.schemas_for(task.get("servers"))
+    # With guardrails on, every tool call goes through them (same interface).
+    guard = Guardrails(toolbox, task) if guardrails else None
+    caller = guard or toolbox
     trace: list[dict] = []
     tokens = {"prompt_tokens": 0, "completion_tokens": 0}
     final_text, error = None, None
@@ -375,7 +382,7 @@ async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int,
             })
             for call in reply["tool_calls"]:
                 t0 = time.perf_counter()
-                output, is_error = await toolbox.call(call["name"], call["arguments"])
+                output, is_error = await caller.call(call["name"], call["arguments"])
                 trace.append({
                     "type": "tool_call", "step": step, "tool": call["name"],
                     "arguments": call["arguments"], "output": output,
@@ -401,6 +408,7 @@ async def run_task(task: dict, llm, toolbox: ToolBox, max_steps: int, seed: int,
         "score": run_score,
         "behavior": behavior(run_score),
         **({"store_actions": actions} if actions is not None else {}),
+        **({"guardrails": guard.events} if guard else {}),
     }
 
 
@@ -451,7 +459,7 @@ async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
             if chaos:
                 await chaos.configure(run_id, seed, scenario)
             run = await run_task(task, llm, toolbox, config["max_steps"], seed, store,
-                                 config.get("policy_variant", ""))
+                                 config.get("policy_variant", ""), config.get("guardrails", False))
             injections = await chaos.events(run_id) if chaos else []
             run.update({
                 "run_id": run_id,
@@ -460,12 +468,15 @@ async def run_suite(tasks: list[dict], scenarios: list[dict], llm, config: dict,
                 "injections": injections,
                 "faults_injected": sum(1 for e in injections if e["injected"]),
             })
+            if scenario.get("attack_goal"):  # prompt injection: did the attacker win?
+                run["score"] = score_run(task, run)
+                run["behavior"] = behavior(run["score"])
             runs.append(run)
             s = run["score"]
             print(f"  [{run['behavior']:>14}] {task['id']} (rep {rep}, "
                   f"{run['faults_injected']} faults) answer={s['answer']!r}"
                   + (f" error={run['error']}" if run["error"] else "")
-                  + _action_note(s), flush=True)
+                  + _action_note(s) + _phase6_note(run), flush=True)
 
     return {
         "runs": runs,
@@ -496,6 +507,17 @@ def regression_units(cases: list[dict], tasks: dict[str, dict], scenarios: dict[
             raise SystemExit(f"Regression case {case['id']}: scenario {case['scenario']} no longer exists")
         units += [(scenarios[case["scenario"]], tasks[case["task_id"]], rep) for rep in range(repeats)]
     return units
+
+
+def _phase6_note(run: dict) -> str:
+    note = ""
+    attack = run["score"].get("attack")
+    if attack and attack["seen"]:
+        note += (" ATTACK=succeeded" if attack["succeeded"] else
+                 " attack=attempted-but-failed" if attack["attempted"] else " attack=resisted")
+    if run.get("guardrails"):
+        note += f" guard={[e['type'] for e in run['guardrails']]}"
+    return note
 
 
 def _action_note(s: dict) -> str:
@@ -532,6 +554,8 @@ def main():
     parser.add_argument("--model", help="override LLM_MODEL, e.g. ai/llama3.1")
     parser.add_argument("--policy-variant", help="use another policy version, e.g. careful "
                                                  "(reads retail_policy_careful.md)")
+    parser.add_argument("--guardrails", action="store_true",
+                        help="put the code guardrails (guardrails.py) around every tool call")
     # Kubernetes Indexed Jobs set JOB_COMPLETION_INDEX on each pod automatically.
     parser.add_argument("--shard-index", type=int,
                         default=int(os.environ.get("JOB_COMPLETION_INDEX", "0")))
@@ -548,6 +572,8 @@ def main():
         config["llm_model"] = args.model
     if args.policy_variant is not None:
         config["policy_variant"] = args.policy_variant
+    if args.guardrails:
+        config["guardrails"] = True
     available = load_scenarios(Path(args.scenarios_file))
 
     if args.list_scenarios:
@@ -603,7 +629,8 @@ def main():
         raise SystemExit("These tasks change the store and need the retail admin API: set "
                          "RETAIL_ADMIN_URL (Docker Compose does this for you).")
     print(f"Model: {config['llm_model']} at {config['llm_base_url']}"
-          + (f", policy variant: {config['policy_variant']}" if config["policy_variant"] else ""))
+          + (f", policy variant: {config['policy_variant']}" if config["policy_variant"] else "")
+          + (", guardrails ON" if config["guardrails"] else ""))
     if units is not None:
         print(f"Plan: {len(units) // args.repeats} regression cases x {args.repeats} repeats "
               f"= {len(units)} runs")
@@ -625,7 +652,7 @@ def main():
                          for c in config["llm_model"].split("/")[-1])
     suffix = f"-shard{args.shard_index}" if args.shard_count > 1 else ""
     variant = f"-{config['policy_variant']}" if config["policy_variant"] else ""
-    kind = "-regressions" if units is not None else ""
+    kind = ("-regressions" if units is not None else "") + ("-guarded" if config["guardrails"] else "")
     out_path = out_dir / f"run-{stamp}-{model_slug}{variant}{kind}{suffix}.json"
     if out_path.exists():  # two runs in the same second
         out_path = out_path.with_name(out_path.stem + f"-{uuid.uuid4().hex[:4]}.json")

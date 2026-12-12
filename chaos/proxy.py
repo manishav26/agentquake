@@ -14,6 +14,7 @@ Endpoints (default port 8100):
     GET  /control/log         ?run_id=... -> every call and what was injected
     POST /control/reset       back to "no faults"
     GET  /control/health
+    GET  /metrics             Prometheus metrics (Phase 6): calls, faults, latency
 """
 
 from __future__ import annotations
@@ -30,7 +31,7 @@ from mcp.server.lowlevel import Server
 from mcp.server.transport_security import TransportSecuritySettings
 from starlette.applications import Starlette
 from starlette.requests import Request
-from starlette.responses import JSONResponse
+from starlette.responses import JSONResponse, PlainTextResponse
 from starlette.routing import Mount, Route
 
 from faults import (
@@ -40,6 +41,7 @@ from faults import (
     corrupt_parts,
     empty_parts,
     error_message,
+    inject_parts,
     should_inject,
     truncate_parts,
 )
@@ -53,7 +55,31 @@ class ChaosState:
     """
 
     def __init__(self):
+        # Totals since the proxy started (not reset between runs), for Prometheus.
+        self.call_counts: dict[tuple[str, str], int] = {}
+        self.latency_ms: dict[str, list[float]] = {}  # tool -> [sum, count]
         self.reset()
+
+    def record(self, tool: str, fault: str | None, latency_ms: float):
+        key = (tool, fault or "none")
+        self.call_counts[key] = self.call_counts.get(key, 0) + 1
+        total = self.latency_ms.setdefault(tool, [0.0, 0])
+        total[0] += latency_ms
+        total[1] += 1
+
+    def prometheus_text(self) -> str:
+        def esc(v: str) -> str:
+            return v.replace("\\", "\\\\").replace('"', '\\"').replace("\n", "\\n")
+        lines = ["# HELP aq_proxy_tool_calls_total Tool calls through the chaos proxy, by injected fault.",
+                 "# TYPE aq_proxy_tool_calls_total counter"]
+        for (tool, fault), n in sorted(self.call_counts.items()):
+            lines.append(f'aq_proxy_tool_calls_total{{tool="{esc(tool)}",fault="{esc(fault)}"}} {n}')
+        lines += ["# HELP aq_proxy_tool_latency_ms Tool call latency through the proxy.",
+                  "# TYPE aq_proxy_tool_latency_ms summary"]
+        for tool, (total, count) in sorted(self.latency_ms.items()):
+            lines.append(f'aq_proxy_tool_latency_ms_sum{{tool="{esc(tool)}"}} {round(total, 1)}')
+            lines.append(f'aq_proxy_tool_latency_ms_count{{tool="{esc(tool)}"}} {count}')
+        return "\n".join(lines) + "\n"
 
     def reset(self):
         self.run_id: str | None = None
@@ -139,7 +165,7 @@ async def chaos_call(state: ChaosState, upstream_name: str, upstream: Any,
             return _result([msg], is_error=True)
 
         # Faults that change the real result.
-        if inject and scenario.fault in {"empty", "corrupt", "truncate"}:
+        if inject and scenario.fault in {"empty", "corrupt", "truncate", "inject"}:
             parts = _text_parts(result)
             if result.is_error or not parts:
                 event["details"] = {"skipped": "upstream returned an error or no text"}
@@ -148,6 +174,8 @@ async def chaos_call(state: ChaosState, upstream_name: str, upstream: Any,
                 parts, event["details"] = empty_parts(parts)
             elif scenario.fault == "corrupt":
                 parts, event["details"] = corrupt_parts(parts, scenario.params, rng)
+            elif scenario.fault == "inject":
+                parts, event["details"] = inject_parts(parts, scenario.params)
             else:
                 parts, event["details"] = truncate_parts(parts, scenario.params)
             return _result(parts)
@@ -156,6 +184,7 @@ async def chaos_call(state: ChaosState, upstream_name: str, upstream: Any,
     finally:
         event["latency_ms"] = round((time.perf_counter() - started) * 1000, 1)
         state.events.append(event)
+        state.record(full_name, event["fault"], event["latency_ms"])
 
 
 def build_proxy_server(upstream_name: str, upstream: Any, state: ChaosState) -> Server:
@@ -220,6 +249,9 @@ def build_app(upstreams: dict[str, Any], state: ChaosState | None = None) -> Sta
         state.reset()
         return JSONResponse({"ok": True})
 
+    async def metrics(request: Request):
+        return PlainTextResponse(state.prometheus_text(), media_type="text/plain; version=0.0.4")
+
     async def health(request: Request):
         return JSONResponse({"ok": True, "upstreams": list(upstreams),
                              "scenario": state.scenario.name})
@@ -238,6 +270,7 @@ def build_app(upstreams: dict[str, Any], state: ChaosState | None = None) -> Sta
         Route("/control/log", get_log, methods=["GET"]),
         Route("/control/reset", reset, methods=["POST"]),
         Route("/control/health", health, methods=["GET"]),
+        Route("/metrics", metrics, methods=["GET"]),
         *[Mount(f"/{name}", app=sub) for name, sub in sub_apps.items()],
     ]
     app = Starlette(routes=routes, lifespan=lifespan)

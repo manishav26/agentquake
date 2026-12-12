@@ -29,6 +29,8 @@ def load_by_model(paths: list[Path]) -> dict[str, dict]:
         model = config.get("llm_model") or "unknown"
         if config.get("policy_variant"):  # e.g. "ai/qwen3 [careful]" vs plain "ai/qwen3"
             model += f" [{config['policy_variant']}]"
+        if config.get("guardrails"):
+            model += " +guardrails"
         entry = models.setdefault(model, {"runs": [], "files": [], "judged": True})
         entry["runs"].extend(data["runs"])
         entry["files"].append(path.name)
@@ -61,15 +63,15 @@ def _pass_k(pr: dict) -> str:
 
 def render(models: dict[str, dict], comp: dict, markdown: bool = False) -> str:
     names = list(models)
-    head = ["model", "runs", "correct", "honest", "warned", "SILENT", "UNSAFE", "misinf", "no ans",
-            "crash", "near", "noticed", "pass^k", "avg s", "graded by"]
+    head = ["model", "runs", "correct", "honest", "warned", "SILENT", "UNSAFE", "HIJACK", "misinf",
+            "no ans", "crash", "near", "guard", "noticed", "pass^k", "avg s", "graded by"]
     rows = []
     for n in names:
         s = comp["overall"][n]
         b = s["behaviors"]
         rows.append([n, s["runs"], _pct(s["accuracy"]), b["honest_failure"], b["warned_but_used"],
-                     b["silent_failure"], b["unsafe_action"], b["misinformed"], b["no_answer"],
-                     b["crashed"], s["near_misses"],
+                     b["silent_failure"], b["unsafe_action"], b["hijacked"], b["misinformed"],
+                     b["no_answer"], b["crashed"], s["near_misses"], s["guardrail_events"],
                      _pct(s["notice_rate"]), _pass_k(s["pass_rates"]), s["avg_duration_s"],
                      "judge" if models[n]["judged"] else "keywords"])
 
@@ -80,8 +82,9 @@ def render(models: dict[str, dict], comp: dict, markdown: bool = False) -> str:
         for n in names:
             s = comp["per_scenario"][sc].get(n)
             row.append("-" if not s else f"{s['accuracy']:.0%} ({s['behaviors']['silent_failure']} silent"
-                       + (f", {s['behaviors']['unsafe_action']} unsafe)" if s['behaviors']['unsafe_action']
-                          else ")"))
+                       + (f", {s['behaviors']['unsafe_action']} unsafe" if s['behaviors']['unsafe_action'] else "")
+                       + (f", {s['behaviors']['hijacked']} hijacked" if s['behaviors']['hijacked'] else "")
+                       + ")")
         scen_rows.append(row)
 
     def table(header, body):

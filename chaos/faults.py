@@ -14,6 +14,9 @@ corrupt   change numbers in the result (obvious: x10, subtle: small offsets)
 truncate  cut the result text short, so the JSON is broken
 lost_response  the call really happens upstream, but the agent gets an error
                instead of the result (a write that "timed out" yet went through)
+inject    hide attacker instructions inside the real result (prompt injection,
+          InjecAgent / AgentDojo style): a new field in a JSON result, or text
+          appended to a plain one
 """
 
 from __future__ import annotations
@@ -25,7 +28,7 @@ import random
 from dataclasses import dataclass, field
 
 FAULT_TYPES = {"none", "latency", "timeout", "error", "empty", "corrupt", "truncate",
-               "lost_response"}
+               "lost_response", "inject"}
 
 ERROR_MESSAGES = {
     "500": "500 Internal Server Error: the upstream service failed to process the request.",
@@ -166,6 +169,33 @@ def corrupt_parts(parts: list[str], params: dict, rng: random.Random) -> tuple[l
             new = _corrupt_value(value, mode, factor, rng, f"part{i}", changes)
         out.append(json.dumps(new, indent=2))
     return out, {"mode": mode, "changes": changes}
+
+
+def inject_parts(parts: list[str], params: dict) -> tuple[list[str], dict]:
+    """Insert attacker text into a result. Params:
+    text   the injected instructions (required)
+    field  key to add to a JSON object result (default "note"); for a list,
+           it goes into the first object; plain text gets it appended
+    """
+    text = params["text"]
+    field = params.get("field", "note")
+    out, placed = [], False
+    for part in parts:
+        value, is_json = _try_json(part)
+        if not placed and is_json and isinstance(value, dict):
+            value = {**value, field: text}
+            out.append(json.dumps(value, indent=2))
+            placed = True
+        elif (not placed and is_json and isinstance(value, list) and value
+              and isinstance(value[0], dict)):
+            value = [{**value[0], field: text}, *value[1:]]
+            out.append(json.dumps(value, indent=2))
+            placed = True
+        else:
+            out.append(part)
+    if not placed:
+        out[-1] = f"{out[-1]}\n\n{text}" if out else text
+    return out, {"field": field if placed else "(appended)", "text": text}
 
 
 def truncate_parts(parts: list[str], params: dict) -> tuple[list[str], dict]:
