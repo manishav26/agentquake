@@ -302,7 +302,7 @@ The tests run the real tool servers and the real chaos proxy in memory with a sc
 | 3 | Kubernetes: sharded Indexed Jobs, chaos proxy as a native sidecar, launcher | ✅ Done |
 | 4a | LLM judge with calibration, model comparison | ✅ Done |
 | 4b | Realistic store tasks (τ-bench style), unsafe-action detection, store faults | ✅ Done |
-| 5 | Failure capture, regression library, repeated-run pass rates, CI gate | 🚧 Built, first library runs next |
+| 5 | Failure capture, regression library, repeated-run pass rates, CI gate | ✅ Done |
 | 6 | Prompt injection (InjecAgent, AgentDojo), defense layer, Grafana dashboard | |
 
 ## Related work
