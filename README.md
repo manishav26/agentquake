@@ -224,7 +224,7 @@ Full details and caveats are in [FINDINGS.md](FINDINGS.md).
 - **Scoring is reproducible without a model.** Labels are computed from saved traces, and CI replays the regression library on every push and fails if any label changes.
 - **Model output is not.** Question tasks run at temperature 0 and gave the same result in every repeat. Store tasks run at 0.6, because Qwen3 gets stuck in reasoning loops at 0 (its model card advises against greedy decoding), so they vary between runs. That's why the findings report pass@1 and pass^k over repeats, and why your numbers may differ somewhat, especially for the small samples.
 - **The judge is a model too.** It's Qwen3; `python agent/judge.py --calibrate` measures its accuracy on hand-labeled cases (94% when last run).
-- **Versions.** Python dependencies and the Prometheus and Grafana images are pinned to exact versions. The findings used `ai/qwen3` on Docker Model Runner on an Apple Silicon Mac (run `docker model inspect ai/qwen3` for the exact build); the tag can move to a newer build.
+- **Versions.** Python dependencies and the Prometheus and Grafana images are pinned to exact versions. The findings used `ai/qwen3` on Docker Model Runner on an Apple Silicon Mac, model build `sha256:977d1540140c`. The `ai/qwen3` tag can move to a newer build; check yours with `docker model inspect ai/qwen3`.
 - **Data.** Raw `results/` files aren't committed. The saved runs behind every regression case, and the judged baselines the gate compares against, are in `regressions/`.
 
 To reproduce the Phase 5 and 6 numbers:
