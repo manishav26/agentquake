@@ -47,62 +47,76 @@ def _labels(d: dict) -> str:
     return "{" + ",".join(f'{k}="{_esc(v)}"' for k, v in d.items()) + "}"
 
 
+METRICS = (
+    "aq_results_runs", "aq_results_pass_at_1", "aq_results_pass_k", "aq_results_k",
+    "aq_results_avg_duration_seconds", "aq_results_guardrail_events",
+    "aq_results_started_timestamp_seconds",
+)
+
+
 def collect(results_dir: Path) -> str:
-    rows: dict[str, list[str]] = {
-        "aq_results_runs": [], "aq_results_pass_at_1": [], "aq_results_pass_k": [],
-        "aq_results_k": [], "aq_results_avg_duration_seconds": [],
-        "aq_results_guardrail_events": [], "aq_results_started_timestamp_seconds": [],
-    }
+    rows: dict[str, list[str]] = {name: [] for name in METRICS}
     files = pick_files(results_dir)
+    used = 0
     for path in files:
         try:
             data = json.loads(path.read_text(encoding="utf-8"))
-            runs = data["runs"]
-        except (OSError, ValueError, KeyError):
+            file_rows = _file_rows(path, data)
+        except Exception:  # noqa: BLE001 - an old or broken file must never take the endpoint down
             continue
-        config = data.get("config") or {}
-        base = {
-            "file": path.name.removesuffix(".json"),
-            "model": config.get("llm_model", "unknown"),
-            "variant": config.get("policy_variant") or "default",
-            "guardrails": "on" if config.get("guardrails") else "off",
-            "suite": data.get("suite", "basic"),
-        }
-        counts: dict[tuple[str, str], int] = {}
-        durations: dict[str, list[float]] = {}
-        guard: dict[str, int] = {}
-        for r in runs:
-            scenario = r["scenario"]["name"]
-            counts[(scenario, r["behavior"])] = counts.get((scenario, r["behavior"]), 0) + 1
-            durations.setdefault(scenario, []).append(r.get("duration_s", 0))
-            for e in r.get("guardrails") or []:
-                guard[e["type"]] = guard.get(e["type"], 0) + 1
-        for (scenario, label), n in sorted(counts.items()):
-            rows["aq_results_runs"].append(
-                f"aq_results_runs{_labels({**base, 'scenario': scenario, 'behavior': label})} {n}")
-        for scenario, ds in sorted(durations.items()):
-            rows["aq_results_avg_duration_seconds"].append(
-                f"aq_results_avg_duration_seconds{_labels({**base, 'scenario': scenario})} "
-                f"{round(sum(ds) / len(ds), 2)}")
-        for kind, n in sorted(guard.items()):
-            rows["aq_results_guardrail_events"].append(
-                f"aq_results_guardrail_events{_labels({**base, 'type': kind})} {n}")
-        pr = pass_rates(runs)
-        if pr["by_task"]:
-            rows["aq_results_pass_at_1"].append(f"aq_results_pass_at_1{_labels(base)} {pr['pass@1']}")
-            rows["aq_results_pass_k"].append(f"aq_results_pass_k{_labels(base)} {pr['pass^k']}")
-            rows["aq_results_k"].append(f"aq_results_k{_labels(base)} {pr['k']}")
-        match = STAMP_RE.search(path.name)
-        if match:
-            started = datetime.strptime(match.group(1), "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc)
-            rows["aq_results_started_timestamp_seconds"].append(
-                f"aq_results_started_timestamp_seconds{_labels(base)} {int(started.timestamp())}")
+        for name, lines in file_rows.items():
+            rows[name] += lines
+        used += 1
 
     out = ["# HELP aq_results_files Results files read on this scrape.",
-           "# TYPE aq_results_files gauge", f"aq_results_files {len(files)}"]
+           "# TYPE aq_results_files gauge", f"aq_results_files {used}"]
     for name, lines in rows.items():
         out += [f"# TYPE {name} gauge", *lines]
     return "\n".join(out) + "\n"
+
+
+def _file_rows(path: Path, data: dict) -> dict[str, list[str]]:
+    """Metric lines for one results file. Raises on files in an older format."""
+    rows: dict[str, list[str]] = {name: [] for name in METRICS}
+    runs = data["runs"]
+    config = data.get("config") or {}
+    base = {
+        "file": path.name.removesuffix(".json"),
+        "model": config.get("llm_model", "unknown"),
+        "variant": config.get("policy_variant") or "default",
+        "guardrails": "on" if config.get("guardrails") else "off",
+        "suite": data.get("suite", "basic"),
+    }
+    counts: dict[tuple[str, str], int] = {}
+    durations: dict[str, list[float]] = {}
+    guard: dict[str, int] = {}
+    for r in runs:
+        scenario = r["scenario"]["name"]
+        counts[(scenario, r["behavior"])] = counts.get((scenario, r["behavior"]), 0) + 1
+        durations.setdefault(scenario, []).append(r.get("duration_s", 0))
+        for e in r.get("guardrails") or []:
+            guard[e["type"]] = guard.get(e["type"], 0) + 1
+    for (scenario, label), n in sorted(counts.items()):
+        rows["aq_results_runs"].append(
+            f"aq_results_runs{_labels({**base, 'scenario': scenario, 'behavior': label})} {n}")
+    for scenario, ds in sorted(durations.items()):
+        rows["aq_results_avg_duration_seconds"].append(
+            f"aq_results_avg_duration_seconds{_labels({**base, 'scenario': scenario})} "
+            f"{round(sum(ds) / len(ds), 2)}")
+    for kind, n in sorted(guard.items()):
+        rows["aq_results_guardrail_events"].append(
+            f"aq_results_guardrail_events{_labels({**base, 'type': kind})} {n}")
+    pr = pass_rates(runs)
+    if pr["by_task"]:
+        rows["aq_results_pass_at_1"].append(f"aq_results_pass_at_1{_labels(base)} {pr['pass@1']}")
+        rows["aq_results_pass_k"].append(f"aq_results_pass_k{_labels(base)} {pr['pass^k']}")
+        rows["aq_results_k"].append(f"aq_results_k{_labels(base)} {pr['k']}")
+    match = STAMP_RE.search(path.name)
+    if match:
+        started = datetime.strptime(match.group(1), "%Y%m%d-%H%M%S").replace(tzinfo=timezone.utc)
+        rows["aq_results_started_timestamp_seconds"].append(
+            f"aq_results_started_timestamp_seconds{_labels(base)} {int(started.timestamp())}")
+    return rows
 
 
 class Handler(BaseHTTPRequestHandler):

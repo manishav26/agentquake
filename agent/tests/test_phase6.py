@@ -294,6 +294,20 @@ def test_exporter_turns_results_into_metrics(tmp_path):
     assert "aq_results_started_timestamp_seconds" in text and "aq_results_pass_k" in text
 
 
+def test_exporter_skips_old_or_broken_files(tmp_path):
+    good = run_one(TASKS["retail-return-too-late"], "retail_stale_dates", DaysTrustingAgent())
+    (tmp_path / "run-20261212-000000-qwen3.json").write_text(json.dumps(
+        {"config": {"llm_model": "ai/qwen3"}, "suite": "retail", "runs": [good]}))
+    # Phase 1 files had no scenario object and no behavior label.
+    (tmp_path / "run-20261102-024237.json").write_text(json.dumps(
+        {"runs": [{"task_id": "weather-temp", "fault": None, "score": 1, "final_text": "104"}]}))
+    (tmp_path / "run-20261103-000000.json").write_text("{not json")
+    text = exporter.collect(tmp_path)
+    assert_prometheus_text(text)
+    assert "aq_results_files 1" in text
+    assert 'file="run-20261212-000000-qwen3"' in text and "run-20261102" not in text
+
+
 def test_dashboard_and_prometheus_config_are_consistent():
     import yaml
     dash = json.loads((ROOT / "metrics" / "grafana" / "dashboards" / "agentquake.json").read_text())
@@ -303,6 +317,12 @@ def test_dashboard_and_prometheus_config_are_consistent():
     used = {m for e in exprs for m in re.findall(r"\baq_[a-z0-9_]+", e)}
     assert used and used <= known, used - known
     assert len({p["id"] for p in dash["panels"]}) == len(dash["panels"])
+    # A table that merges several queries needs them to share labels; a bare metric keeps a
+    # different __name__ per query, so the merge silently produces half-empty rows.
+    for p in dash["panels"]:
+        if p["type"] == "table" and len(p["targets"]) > 1:
+            for t in p["targets"]:
+                assert t["expr"].endswith(" + 0") or re.match(r"(sum|avg|max|min) ", t["expr"]), t["expr"]
     prom = yaml.safe_load((ROOT / "metrics" / "prometheus.yml").read_text())
     targets = {t for job in prom["scrape_configs"] for c in job["static_configs"] for t in c["targets"]}
     assert targets == {"results-exporter:9108", "chaos:8100"}

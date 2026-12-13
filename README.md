@@ -194,6 +194,8 @@ docker compose --profile monitoring up -d --build      # Grafana on http://local
 
 A Grafana dashboard reads every results file (judged copies preferred) through a small exporter (`metrics/exporter.py`), plus live tool-call, fault and latency metrics from the chaos proxy (`/metrics`), through Prometheus. It shows unsafe, hijacked, misinformed and silent counts, pass^k per results file, outcome labels, guardrail interventions by type, and live traffic while an experiment runs. Pick results files with the selector at the top. Grafana and Prometheus listen on this computer only, and only start with `--profile monitoring`.
 
+![AgentQuake Grafana dashboard](docs/grafana-dashboard.png)
+
 ## First results
 
 Early experiments with Qwen3 running locally (8 tasks, `corrupt_obvious` scenario):
