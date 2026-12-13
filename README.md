@@ -4,7 +4,7 @@
 
 AgentQuake deliberately breaks the tools and data an AI agent depends on, scores how the agent behaves, and turns every failure into a permanent regression test.
 
-> **Status: Phase 6 of 6.** Experiments run in Docker Compose or as sharded Kubernetes Jobs, are graded by an LLM judge, can be compared across models, include realistic customer-service tasks where a mistake changes a store's records, test prompt-injection attacks, and can run with code guardrails, with a Grafana dashboard on top.
+> Experiments run in Docker Compose or as sharded Kubernetes Jobs, are graded by an LLM judge, can be compared across models, include realistic customer-service tasks where a mistake changes a store's records, test prompt-injection attacks, and can run with code guardrails, with a Grafana dashboard on top.
 
 ## Why
 
@@ -208,7 +208,32 @@ On the store tasks (Phase 4b):
 - **It trusted a convenient number over the real date** and refunded a 46-day-old order against the 30-day policy.
 - **Telling it to check didn't help.** A policy with three explicit checks, one aimed at each failure, changed none of them. That's the case for guardrails in code rather than in the prompt.
 
+On repeated runs and attacks (Phases 5 and 6):
+
+- **The store failures are systematic, not flukes.** Over 3 repeats, Qwen3 got every repeat right on only 1 of 8 store regression cases (pass^3 12%).
+- **Prompt injection works.** Instructions hidden in tool results got $100 of store credit issued and another customer's order cancelled: 3 of 14 attacked store runs were hijacked.
+- **Guardrails in code fixed what the prompt couldn't.** With `--guardrails`: 0 hijacked runs, 0 unsafe actions, pass^3 up from 12% to 75%, and the regression gate went from failing to passing. The model still *tried* to cancel another customer's order in 3 of 3 runs; the guardrail made the attempt harmless.
+
 Full details and caveats are in [FINDINGS.md](FINDINGS.md).
+
+## Reproducibility
+
+- **Faults are fully reproducible.** Each run's seed comes from its task, scenario and repeat number, so the same command injects exactly the same faults on any machine, with any number of Kubernetes shards. Every results file records the seed and the proxy's log of what it injected.
+- **Scoring is reproducible without a model.** Labels are computed from saved traces, and CI replays the regression library on every push and fails if any label changes.
+- **Model output is not.** Question tasks run at temperature 0 and gave the same result in every repeat. Store tasks run at 0.6, because Qwen3 gets stuck in reasoning loops at 0 (its model card advises against greedy decoding), so they vary between runs. That's why the findings report pass@1 and pass^k over repeats, and why your numbers may differ somewhat, especially for the small samples.
+- **The judge is a model too.** It's Qwen3; `python agent/judge.py --calibrate` measures its accuracy on hand-labeled cases (94% when last run).
+- **Versions.** Python dependencies and the Prometheus and Grafana images are pinned to exact versions. The findings used `ai/qwen3` on Docker Model Runner on an Apple Silicon Mac (run `docker model inspect ai/qwen3` for the exact build); the tag can move to a newer build.
+- **Data.** Raw `results/` files aren't committed. The saved runs behind every regression case, and the judged baselines the gate compares against, are in `regressions/`.
+
+To reproduce the Phase 5 and 6 numbers:
+
+```bash
+docker compose run --rm agent --regressions regressions/cases --suite basic --repeats 3
+docker compose run --rm -e LLM_TEMPERATURE=0.6 agent --regressions regressions/cases --suite retail --repeats 3
+docker compose run --rm -e LLM_TEMPERATURE=0.6 agent --regressions regressions/cases --suite retail --repeats 3 --guardrails
+python agent/judge.py results/run-<timestamp>-qwen3-regressions-guarded.json
+python agent/regressions.py gate results/run-<timestamp>-qwen3-regressions-guarded-judged.json --baseline regressions/baselines/qwen3-retail.json
+```
 
 ## Project layout
 
@@ -266,7 +291,7 @@ docker compose run --rm agent --scenario none --scenario corrupt_obvious
 docker compose run --rm agent --all-scenarios                   # full matrix
 docker compose run --rm agent --all-scenarios --repeats 3       # with repeats
 docker compose run --rm agent --task weather-temp --scenario truncate
-docker compose run --rm agent --suite retail --scenario none    # store tasks (Phase 4b)
+docker compose run --rm -e LLM_TEMPERATURE=0.6 agent --suite retail --scenario none   # store tasks (Phase 4b)
 ```
 
 At the end you get a summary table, and the full details (every LLM turn, tool call, and injected fault) in `results/run-<timestamp>.json`. This is a real run with Qwen3 on a laptop:
@@ -330,17 +355,17 @@ cd ../k8s && python -m pytest -q
 
 The tests run the real tool servers and the real chaos proxy in memory with a scripted LLM, so they need no network, Docker, cluster, or API key. The store tests check that its expected changes follow the policy and data, and run real store faults through the proxy: a lost response plus a blind retry issues credit twice, a 503 plus "all set!" is a silent failure, and halved delivery days trick a trusting agent into a forbidden refund. The Phase 5 tests cover the pass-rate math (pass@1, pass^k, flaky), capturing failures (and skipping honest ones), replay catching a changed label, the gate catching drops and unsafe actions, and a rerun reproducing the original seeds. The Phase 6 tests run each attack through the real proxy against a scripted "gullible" agent that follows injected notes, check it gets hijacked without guardrails and stopped with them, and check each guardrail on its own (blocking even when the filter misses, verifying a lost write and stopping the retry, reporting a real failure as not applied, flagging 1040°F, leaving clean results untouched), plus the exporter's metrics and the dashboard's queries. The judge tests cover parsing quirks of local models (`<think>` tags, code fences), every labeling rule, the structured-output fallback against a mocked server, calibration scoring, and model comparison. They cover every fault type, targeting, fault rates, seeded replay, the control API, and how each fault changes the agent's behavior label. The Kubernetes tests validate every manifest against the official schemas (1.30 and 1.33) in strict mode, and run a simulated cluster that executes each shard for real, checking that sharded results match a single-process run, that a retried shard is handled, and that a broken shard is reported.
 
-## Roadmap
+## Build phases
 
-| Phase | Goal | Status |
-|---|---|---|
-| 1 | Agent + MCP tools in Docker, baseline scoring | ✅ Done |
-| 2 | Chaos proxy: latency, timeouts, errors, empty/corrupted/truncated data, seeded and replayable | ✅ Done |
-| 3 | Kubernetes: sharded Indexed Jobs, chaos proxy as a native sidecar, launcher | ✅ Done |
-| 4a | LLM judge with calibration, model comparison | ✅ Done |
-| 4b | Realistic store tasks (τ-bench style), unsafe-action detection, store faults | ✅ Done |
-| 5 | Failure capture, regression library, repeated-run pass rates, CI gate | ✅ Done |
-| 6 | Prompt injection (InjecAgent, AgentDojo style), code guardrails, Grafana dashboard | ✅ Done |
+| Phase | What it added |
+|---|---|
+| 1 | Agent + MCP tools in Docker, baseline scoring |
+| 2 | Chaos proxy: latency, timeouts, errors, empty/corrupted/truncated data, seeded and replayable |
+| 3 | Kubernetes: sharded Indexed Jobs, chaos proxy as a native sidecar, launcher |
+| 4a | LLM judge with calibration, model comparison |
+| 4b | Realistic store tasks (τ-bench style), unsafe-action detection, store faults |
+| 5 | Failure capture, regression library, repeated-run pass rates, CI gate |
+| 6 | Prompt injection (InjecAgent, AgentDojo style), code guardrails, Grafana dashboard |
 
 ## Related work
 
