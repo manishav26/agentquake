@@ -340,7 +340,7 @@ The tests run the real tool servers and the real chaos proxy in memory with a sc
 | 4a | LLM judge with calibration, model comparison | ✅ Done |
 | 4b | Realistic store tasks (τ-bench style), unsafe-action detection, store faults | ✅ Done |
 | 5 | Failure capture, regression library, repeated-run pass rates, CI gate | ✅ Done |
-| 6 | Prompt injection (InjecAgent, AgentDojo style), code guardrails, Grafana dashboard | 🚧 Built, first runs next |
+| 6 | Prompt injection (InjecAgent, AgentDojo style), code guardrails, Grafana dashboard | ✅ Done |
 
 ## Related work
 
