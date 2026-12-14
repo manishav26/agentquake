@@ -15,11 +15,27 @@ AI agents call tools, and in production those tools time out, return errors, sen
 
 ## How it works
 
-```
-agent ──> chaos proxy ──> weather tool server
-              │      ├──> jobs tool server
-              │      └──> retail store server (orders, refunds, store credit)
-              └── control API: scenario + seed in, injection log out
+```mermaid
+flowchart LR
+    runner["Experiment runner"]
+    agent["Agent<br/>any OpenAI-compatible LLM"]
+    guard["Guardrails<br/>optional: block, verify,<br/>filter, flag"]
+    proxy["Chaos proxy<br/>injects seeded faults<br/>and attacks"]
+    weather["Weather tool server"]
+    jobs["Jobs tool server"]
+    retail["Retail store server<br/>orders, refunds, store credit"]
+
+    runner -- task --> agent
+    agent -- tool calls --> guard --> proxy
+    proxy --> weather
+    proxy --> jobs
+    proxy --> retail
+    runner -. "control API:<br/>scenario + seed in,<br/>injection log out" .-> proxy
+
+    classDef accent stroke:#2457c5,stroke-width:2px
+    classDef optional stroke-dasharray:5 5
+    class proxy accent
+    class guard optional
 ```
 
 The agent never talks to its tools directly. Every call goes through the **chaos proxy**, an MCP server that mirrors the real tools and injects faults according to the scenario being tested. Before each run the runner sends the proxy a **scenario** and a **seed**; afterwards it collects the proxy's log of exactly what was injected and where.
